@@ -51,7 +51,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(server["source"], {
             "kind": "git",
             "repository": "https://github.com/arm/mcp.git",
-            "revision": "5950b0f1f7f7a4f2a68347eb2119c858a3d7376d",
+            "revision": "origin/tool-removal",
         })
         self.assertEqual(server["skills_root"], "arm_mcp_definitions/skills")
         self.assertNotIn("skills", server)
@@ -108,21 +108,25 @@ class ScenarioTests(unittest.TestCase):
         scenario = self.load_question(document)
         self.assertEqual(len(list(planned_trials(scenario))), 4)
 
-    def test_git_inputs_and_server_sources_require_full_commit(self):
-        for source_location in ("input", "server"):
-            with self.subTest(source_location=source_location):
-                document = question_document()
-                source = {"kind": "git", "repository": "https://example.invalid/repo",
-                          "revision": "main"}
-                if source_location == "input":
-                    document["task"]["inputs"] = [{"id": "repo", **source}]
-                else:
-                    document["configurations"][0]["mcp_servers"] = [{
-                        "name": "example", "source": source,
-                        "launch": ["python3", "-m", "server"],
-                    }]
-                with self.assertRaisesRegex(ScenarioError, "revision"):
-                    self.load_question(document)
+    def test_git_inputs_require_full_commit(self):
+        document = question_document()
+        document["task"]["inputs"] = [{
+            "id": "repo", "kind": "git", "repository": "https://example.invalid/repo",
+            "revision": "main",
+        }]
+        with self.assertRaisesRegex(ScenarioError, "revision"):
+            self.load_question(document)
+
+    def test_git_server_source_accepts_remote_branch(self):
+        document = question_document()
+        source = {"kind": "git", "repository": "https://example.invalid/repo",
+                  "revision": "origin/tool-removal"}
+        document["configurations"][0]["mcp_servers"] = [{
+            "name": "example", "source": source,
+            "launch": ["python3", "-m", "server"],
+        }]
+        scenario = self.load_question(document)
+        self.assertEqual(scenario.configurations[0]["mcp_servers"][0]["source"], source)
 
     def test_local_input_accepts_directory_without_git(self):
         document = question_document()
