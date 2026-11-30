@@ -764,7 +764,7 @@ jobs:
           fi
           python embedding-generation/audit_source_urls.py \
             embedding-generation/vector-db-sources.csv \
-            --output reports/source-url-audit.csv --backend-content --browser-fallback "${previous_args[@]}" \
+            --output reports/source-url-audit.csv --browser-fallback "${previous_args[@]}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
           git diff --exit-code -- embedding-generation/vector-db-sources.csv
 
@@ -773,5 +773,5 @@ jobs:
         with:
           name: source-url-audit
           path: reports/source-url-audit.csv
-          retention-days: 30
+          retention-days: 14
           if-no-files-found: error

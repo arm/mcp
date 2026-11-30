@@ -10,13 +10,13 @@ import argparse
 import csv
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from http.client import HTTPException
 from pathlib import Path
 from queue import Empty, Queue
@@ -39,6 +39,7 @@ FIELDS = [
 MISSING = {404, 410}
 BLOCKED = {401, 403, 429}
 AUDIT_BUDGET_SECONDS = 45 * 60
+RETRY_DEFERRED = "Retry deferred"
 
 
 def budget_exhausted(url):
@@ -51,17 +52,32 @@ def budget_exhausted(url):
     )
 
 
+def retry_delay(value):
+    try:
+        seconds = int(value)
+    except ValueError:
+        try:
+            seconds = (
+                parsedate_to_datetime(value) - datetime.now(timezone.utc)
+            ).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            return 2
+    return max(2, seconds)
+
+
 def check_url(url, deadline=float("inf")):
     code, final_url, detail = 0, url, ""
-    # Eight workers, each pausing before requests. Confirm missing responses once.
+    delay, missing_responses = 1, 0
+    # At most two requests: confirm missing pages or retry temporary failures.
     for attempt in range(2):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return budget_exhausted(url)
-        time.sleep(min(1 if attempt == 0 else 2, remaining))
+        time.sleep(min(delay, remaining))
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return budget_exhausted(url)
+        retry_after = ""
         try:
             if urlsplit(url).scheme not in {"http", "https"}:
                 raise ValueError("Expected an HTTP(S) URL")
@@ -73,15 +89,28 @@ def check_url(url, deadline=float("inf")):
         except HTTPError as error:
             with error:
                 code, final_url, detail = error.code, error.geturl(), str(error)
+                retry_after = error.headers.get("Retry-After", "")
         except (URLError, OSError, ValueError, HTTPException) as error:
             code, final_url, detail = 0, url, str(error)
         if time.monotonic() >= deadline:
             return budget_exhausted(url)
-        if code not in MISSING:
+        missing_responses += code in MISSING
+        delay = retry_delay(retry_after) if code == 503 else 2
+        if code == 503 and (
+            delay > 20
+            or delay >= deadline - time.monotonic()
+            or (attempt == 1 and retry_after)
+        ):
+            reason = f"Retry-After: {retry_after}" if retry_after else "insufficient budget"
+            detail = f"{RETRY_DEFERRED}: {reason}; check next run"
+            break
+        if code not in MISSING | {503} or attempt == 1:
             break
     status = "uncertain"
-    if code in MISSING:
+    if missing_responses == 2:
         status = "missing"
+    elif code == 503:
+        status = "temporary_unavailable"
     elif code in BLOCKED:
         status = "blocked"
     elif 200 <= code < 300:
@@ -99,7 +128,11 @@ def missing_history(status, previous, now):
     if status != "missing":
         return dict(
             first_missing_at="",
-            action={"uncertain": "investigate", "blocked": "retry"}.get(status, "keep"),
+            action={
+                "uncertain": "investigate",
+                "blocked": "retry",
+                "temporary_unavailable": "retry",
+            }.get(status, "keep"),
         )
     first = now
     if previous.get("status") == "missing":
@@ -114,75 +147,15 @@ def missing_history(status, previous, now):
     return dict(first_missing_at=first.isoformat(), action=action)
 
 
-def fetch_backend_catalog():
-    from ecosystem_dashboard import REPOSITORY, parse_catalog
-
-    headers = {"User-Agent": "arm-mcp-source-url-audit/1.0"}
-    url = f"https://api.github.com/repos/{REPOSITORY}/commits/main"
-    with urlopen(Request(url, headers=headers), timeout=30) as response:
-        revision = json.load(response)["sha"]
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("Invalid dashboard revision")
-    url = f"https://codeload.github.com/{REPOSITORY}/tar.gz/{revision}"
-    with urlopen(Request(url, headers=headers), timeout=60) as response:
-        archive = response.read()
-    return parse_catalog(archive, revision, require_content=True)
-
-
-def verify_backend_content(urls, budget_seconds):
-    targets = []
-    for url in urls:
-        try:
-            parsed = urlsplit(url)
-        except ValueError:
-            continue  # Let the HTTP checker report malformed URLs as uncertain.
-        if (
-            parsed.scheme in {"http", "https"}
-            and parsed.hostname == "developer.arm.com"
-            and parsed.path
-            in {"/ecosystem-dashboard/linux", "/ecosystem-dashboard/windows"}
-        ):
-            targets.append(url)
-    if not targets:
-        return {}
-    started = time.monotonic()
-    completed = Queue()
-
-    def worker():
-        try:
-            completed.put(fetch_backend_catalog())
-        except Exception as error:
-            completed.put(error)
-
-    if budget_seconds > 0:
-        Thread(target=worker, daemon=True).start()
+def is_dashboard_url(url):
     try:
-        catalog = completed.get(timeout=max(0, min(90, budget_seconds)))
-    except Empty:
-        catalog = TimeoutError("Backend check exceeded its time budget")
-    results = {}
-    for url in targets:
-        result = dict(url=url, status="uncertain", http_status="", final_url=url)
-        if isinstance(catalog, Exception):
-            result["detail"] = f"Backend content could not be verified: {catalog}"
-        elif packages := catalog.get(url):
-            result.update(
-                status="content_available",
-                final_url=packages[0].document.resolved_url,
-                detail="Backend description/body verified; public page not checked",
-            )
-        else:
-            result["detail"] = (
-                "No matching content record in the dashboard backend snapshot"
-            )
-        results[url] = result
-    verified = sum(row["status"] == "content_available" for row in results.values())
-    print(
-        f"Backend verified {verified}/{len(targets)} dashboard sources in {time.monotonic() - started:.1f}s",
-        file=sys.stderr,
-        flush=True,
-    )
-    return results
+        parsed = urlsplit(url)
+        return parsed.hostname == "developer.arm.com" and (
+            parsed.path == "/ecosystem-dashboard"
+            or parsed.path.startswith("/ecosystem-dashboard/")
+        )
+    except ValueError:
+        return False  # Malformed URLs still need an uncertain report entry.
 
 
 def collect_checks(urls, budget_seconds):
@@ -234,11 +207,16 @@ def collect_checks(urls, budget_seconds):
 
 
 def verify_in_browser(checks, budget_seconds, channel="chromium"):
-    blocked = {row["url"]: row for row in checks if row["http_status"] == 403}
+    blocked = {
+        row["url"]: row
+        for row in checks
+        if row["http_status"] in {403, 503}
+        and not row["detail"].startswith(RETRY_DEFERRED)
+    }
     if not blocked or budget_seconds <= 0:
         return
     print(
-        f"Browser-verifying {len(blocked)} blocked URLs...", file=sys.stderr, flush=True
+        f"Browser-verifying {len(blocked)} unverified URLs...", file=sys.stderr, flush=True
     )
     with TemporaryDirectory(prefix="source-url-browser-") as temporary:
         source, output = (
@@ -287,28 +265,26 @@ def verify_in_browser(checks, budget_seconds, channel="chromium"):
                         else "reachable",
                         http_status=result["http_status"],
                         final_url=result["final_url"],
-                        detail="Browser verified after HTTP 403: " + result["title"],
+                        detail=f"Browser verified after HTTP {row['http_status']}: "
+                        + result["title"],
                     )
 
 
 def print_summary(results):
     counts = Counter(row["action"] for row in results)
-    counts["content_available"] = sum(
-        row["status"] == "content_available" for row in results
-    )
-    counts["keep"] -= counts["content_available"]
     print("## Source URL audit\n")
-    print(f"Reported {len(results):,} URLs. Report only; sources unchanged.\n")
+    print(
+        f"Reported {len(results):,} URLs; Dashboard excluded. Report only; sources unchanged.\n"
+    )
     verified = sum(
         row.get("detail", "").startswith("Browser verified") for row in results
     )
     if verified:
-        print(f"Browser fallback verified {verified:,} previously blocked URLs.\n")
+        print(f"Browser fallback verified {verified:,} previously unverified URLs.\n")
     print("| Result | URLs |\n| --- | ---: |")
     for action, label in (
-        ("content_available", "Backend content available"),
         ("keep", "Working pages"),
-        ("retry", "Access blocked (automatic retry)"),
+        ("retry", "Blocked or temporarily unavailable (automatic retry)"),
         ("watch", "Missing (watch for seven days)"),
         ("review_removal", "Persistent missing (manual removal review)"),
         ("investigate", "Other errors (investigate)"),
@@ -320,15 +296,15 @@ def print_summary(results):
 
     blocked = {}
     for row in results:
-        if row["status"] == "blocked":
+        if row["action"] == "retry":
             host = urlsplit(row["final_url"] or row["url"]).hostname or "unknown"
             blocked.setdefault((host, str(row["http_status"])), []).append(row)
     if blocked:
-        print("\n### Site access restrictions\n")
+        print("\n### Site access or availability\n")
         print(
             "These URLs remain unverified and are automatically retried next run. "
             "Review access once per site; no individual URL review is requested. "
-            "Access restrictions never qualify URLs for removal.\n"
+            "These responses never qualify URLs for removal.\n"
         )
         print("| Site | HTTP | URLs | Example |\n| --- | --- | ---: | --- |")
         for (host, code), rows in sorted(blocked.items()):
@@ -362,7 +338,6 @@ def run_audit(
     budget_seconds=AUDIT_BUDGET_SECONDS,
     browser_fallback=False,
     browser_channel="chromium",
-    backend_content=False,
 ):
     sources, output = Path(sources), Path(output)
     if output.resolve() == sources.resolve() or (
@@ -388,17 +363,14 @@ def run_audit(
                 raise ValueError("Source CSV row has no URL")
             for column in ("URL", "Transcript Source URL"):
                 if url := (row.get(column) or "").strip():
-                    urls[url] = None
+                    if not is_dashboard_url(url):
+                        urls[url] = None
     now = now or datetime.now(timezone.utc)
     results = []
     print(f"Checking {len(urls)} unique URLs...", file=sys.stderr, flush=True)
     started = time.monotonic()
     deadline = started + budget_seconds
-    checked = verify_backend_content(urls, budget_seconds) if backend_content else {}
-    http_urls = [url for url in urls if url not in checked]
-    for check in collect_checks(http_urls, max(0, deadline - time.monotonic())):
-        checked[check["url"]] = check
-    checks = [checked[url] for url in urls]
+    checks = collect_checks(urls, max(0, deadline - time.monotonic()))
     if browser_fallback:
         verify_in_browser(checks, deadline - time.monotonic(), browser_channel)
     for check in checks:
@@ -430,14 +402,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--browser-fallback",
         action="store_true",
-        help="Verify HTTP 403 responses with Playwright Chromium",
+        help="Verify HTTP 403/503 responses with Playwright Chromium",
     )
     parser.add_argument("--browser-channel", default="chromium")
-    parser.add_argument(
-        "--backend-content",
-        action="store_true",
-        help="Verify dashboard content from its published source repository",
-    )
     args = parser.parse_args()
     if sys.version_info < (3, 13):
         parser.error("Use Python 3.13 or later for HTTP 308 redirect support")
@@ -447,5 +414,4 @@ if __name__ == "__main__":
         args.previous_report,
         browser_fallback=args.browser_fallback,
         browser_channel=args.browser_channel,
-        backend_content=args.backend_content,
     )

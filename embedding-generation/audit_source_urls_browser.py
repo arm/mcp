@@ -12,7 +12,7 @@ import json
 import re
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 
 def usable_page(url, final_url, title, body):
@@ -48,13 +48,6 @@ def usable_page(url, final_url, title, body):
                 "documentation — arm developer",
                 "documentation - arm developer",
             }:
-                return False
-        if source.hostname == "developer.arm.com" and source.path.startswith(
-            "/ecosystem-dashboard/"
-        ):
-            if "package" in parse_qs(source.query) and not title.endswith(
-                " - Ecosystem Dashboard for Arm"
-            ):
                 return False
     return True
 

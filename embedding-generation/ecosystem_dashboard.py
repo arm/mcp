@@ -9,7 +9,6 @@ from io import BytesIO
 from urllib.parse import quote, urlencode
 
 import yaml
-from bs4 import BeautifulSoup
 
 from document_chunking import ParsedDocument, Section, parse_markdown, split_frontmatter
 
@@ -242,18 +241,7 @@ class DashboardPackage:
     keywords: list[str]
 
 
-def _has_content(text: str, *, code: bool = False) -> bool:
-    """Ignore empty formatting; retain literal text inside code examples."""
-    text = re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.S)
-    text = re.sub(r"(?m)^[ \t]*(?:`{3,}|~{3,})[^\n]*$", "", text)
-    if not code and "<" in text:
-        text = BeautifulSoup(text, "html.parser").get_text(" ", strip=True)
-    return bool(text.strip())
-
-
-def parse_catalog(
-    archive: bytes, revision: str, *, require_content: bool = False
-) -> dict[str, list[DashboardPackage]]:
+def parse_catalog(archive: bytes, revision: str) -> dict[str, list[DashboardPackage]]:
     """Skip invalid records with source-specific warnings; retain valid variants.
 
     Read archive members in memory, never extract paths to disk. resolved_url
@@ -288,20 +276,6 @@ def parse_catalog(
                     source_url="",
                     resolved_url=resolved_url,
                 )
-                if require_content:
-                    description = (metadata.get("description") or "").strip()
-                    has_description = description.lower() not in {
-                        "null",
-                        "~",
-                    } and _has_content(description)
-                    # Check the whole body too: comments can span parsed blocks.
-                    has_body = _has_content(body, code=True) and any(
-                        _has_content(block.text, code=block.kind == "code")
-                        for section in document.sections[1:]
-                        for block in section.blocks
-                    )
-                    if not has_description and not has_body:
-                        raise ValueError(f"{path}: expected a description or body")
                 slug = package_slug(metadata["name"].strip())
                 if not slug:
                     raise ValueError(f"{path}: package name produces an empty slug")

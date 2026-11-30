@@ -1,4 +1,4 @@
-"""HTTP checks, weekly grace period and report-only guarantees."""
+"""HTTP outcomes, scoped reports, grace period and runtime safeguards."""
 
 import csv
 import os
@@ -7,7 +7,6 @@ import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Event
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 
@@ -20,13 +19,20 @@ NOW = datetime(2026, 11, 23, tzinfo=UTC)
 URL = "https://example.com/guide"
 
 
+def result(url, status="reachable", code=200):
+    return dict(url=url, status=status, http_status=code, final_url=url, detail="")
+
+
 @pytest.mark.parametrize(
     "codes,status",
     [
         ([404, 404], "missing"),
         ([410, 410], "missing"),
         ([404, 200], "redirected"),
-        ([404, 503], "uncertain"),
+        ([404, 503], "temporary_unavailable"),
+        ([503, 200], "redirected"),
+        ([503, 503], "temporary_unavailable"),
+        ([503, 404], "uncertain"),
         ([404, 0], "uncertain"),
         ([404, 403], "blocked"),
         ([401], "blocked"),
@@ -52,34 +58,74 @@ def test_http_outcomes(monkeypatch, codes, status):
 
     monkeypatch.setattr(audit, "urlopen", open_url)
     monkeypatch.setattr(audit.time, "sleep", lambda _: None)
-    result = audit.check_url(URL)
-    assert result["status"] == status
+    checked = audit.check_url(URL)
+    assert checked["status"] == status
     assert next(remaining, None) is None
     if status == "redirected":
-        assert result["final_url"] == URL + "-new"
+        assert checked["final_url"] == URL + "-new"
 
 
 @pytest.mark.parametrize(
-    "day,expected", [(0, "watch"), (6, "watch"), (7, "review_removal"), (15, "watch")]
+    "header,retry",
+    [
+        ("3", True),
+        ("bad", True),
+        ("120", False),
+        ("Thu, 01 Jan 2099 00:00:00 GMT", False),
+    ],
 )
-def test_grace_period_and_stale_history(day, expected):
-    first = audit.missing_history("missing", {}, NOW)
-    previous = dict(first, status="missing", checked_at=NOW.isoformat())
+def test_503_respects_retry_after_without_delaying_the_report(
+    monkeypatch, header, retry
+):
+    calls, sleeps = [], []
+
+    def unavailable(request, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(URL, 503, "unavailable", {"Retry-After": header}, None)
+
+    monkeypatch.setattr(audit, "urlopen", unavailable)
+    monkeypatch.setattr(audit.time, "sleep", sleeps.append)
+    checked = audit.check_url(URL)
+    assert checked["status"] == "temporary_unavailable"
+    assert len(calls) == (2 if retry else 1)
+    assert sleeps == ([1, 3 if header == "3" else 2] if retry else [1])
+    assert checked["detail"].startswith(audit.RETRY_DEFERRED)
+    # A server-requested wait also prevents an immediate browser request.
+    monkeypatch.setattr(
+        audit.subprocess, "Popen", lambda *a, **k: pytest.fail("Retry-After bypassed")
+    )
+    audit.verify_in_browser([checked], budget_seconds=10)
+
+
+def test_seven_full_days_and_stale_history():
+    previous = {}
+    for day in range(8):
+        now = NOW + timedelta(days=day)
+        checked = audit.missing_history("missing", previous, now)
+        assert checked["action"] == ("review_removal" if day == 7 else "watch")
+        previous = dict(checked, status="missing", checked_at=now.isoformat())
     assert (
-        audit.missing_history("missing", previous, NOW + timedelta(days=day))["action"]
-        == expected
+        audit.missing_history("missing", previous, NOW + timedelta(days=22))["action"]
+        == "watch"
     )
 
 
-@pytest.mark.parametrize("status", ["reachable", "redirected", "uncertain", "blocked"])
-def test_recovery_or_uncertainty_resets_history(status):
+@pytest.mark.parametrize(
+    "status,action",
+    [
+        ("reachable", "keep"),
+        ("redirected", "keep"),
+        ("uncertain", "investigate"),
+        ("blocked", "retry"),
+        ("temporary_unavailable", "retry"),
+    ],
+)
+def test_recovery_or_uncertainty_resets_history(status, action):
     previous = dict(
         status="missing", checked_at=NOW.isoformat(), first_missing_at=NOW.isoformat()
     )
     reset = audit.missing_history(status, previous, NOW + timedelta(days=7))
-    assert reset["first_missing_at"] == ""
-    if status == "blocked":
-        assert reset["action"] == "retry"
+    assert reset == dict(first_missing_at="", action=action)
     assert (
         audit.missing_history(
             "missing", dict(reset, status=status), NOW + timedelta(days=14)
@@ -99,185 +145,122 @@ def test_invalid_or_future_history_cannot_qualify(timestamp):
     )
 
 
-def test_reports_check_both_columns_deduplicate_and_preserve_inputs(
-    tmp_path, monkeypatch
-):
+def test_report_scope_history_and_source_preservation(tmp_path, monkeypatch):
     source, first, second = (
         tmp_path / name for name in ("sources.csv", "first.csv", "second.csv")
     )
-    contents = f"URL,Transcript Source URL\n{URL},{URL}/transcript\n{URL},\n"
+    dashboard = "https://developer.arm.com/ecosystem-dashboard/linux?package=example"
+    learning_path = "https://learn.arm.com/learning-paths/example/"
+    malformed = "https://[invalid"
+    contents = (
+        f"URL,Transcript Source URL\n{URL},{URL}/transcript\n{URL},{dashboard}\n"
+        f"{dashboard},\n{learning_path},\n{malformed},\n"
+    )
     source.write_text(contents)
     seen = []
-    transcript_checked = Event()
 
-    def check(url, deadline=None):
-        if url == URL:
-            assert transcript_checked.wait(5)
+    def check(url, deadline):
         seen.append(url)
-        if url.endswith("/transcript"):
-            transcript_checked.set()
-        return dict(
-            url=url, status="missing", http_status=404, final_url=url, detail=""
-        )
+        return result(url, "missing", 404)
 
     monkeypatch.setattr(audit, "check_url", check)
-    audit.run_audit(source, first, now=NOW)
-    assert sorted(seen) == [URL, URL + "/transcript"]
-    assert [row["url"] for row in csv.DictReader(first.open())] == [
-        URL,
-        URL + "/transcript",
-    ]
+    rows = audit.run_audit(source, first, now=NOW)
+    expected = [URL, URL + "/transcript", learning_path, malformed]
+    assert sorted(seen) == sorted(expected)
+    assert [row["url"] for row in rows] == expected
+    assert all(row["action"] == "watch" for row in rows)
     original = first.read_bytes()
-    assert all(row["action"] == "watch" for row in csv.DictReader(first.open()))
-    audit.run_audit(source, second, previous=first, now=NOW + timedelta(days=7))
-    assert all(
-        row["action"] == "review_removal" for row in csv.DictReader(second.open())
+
+    def browser_verify(checks, budget_seconds, channel):
+        assert 0 < budget_seconds <= audit.AUDIT_BUDGET_SECONDS
+        assert checks[2]["status"] == "blocked"
+        checks[2].update(status="reachable", http_status=200, detail="Browser verified")
+
+    monkeypatch.setattr(
+        audit,
+        "check_url",
+        lambda url, deadline: result(
+            url,
+            "blocked" if url == learning_path else "missing",
+            403 if url == learning_path else 404,
+        ),
     )
+    monkeypatch.setattr(audit, "verify_in_browser", browser_verify)
+    rows = audit.run_audit(
+        source,
+        second,
+        previous=first,
+        now=NOW + timedelta(days=7),
+        browser_fallback=True,
+    )
+    assert [row["action"] for row in rows] == [
+        "review_removal",
+        "review_removal",
+        "keep",
+        "review_removal",
+    ]
+    assert rows[2]["first_missing_at"] == ""
+    assert len(list(csv.DictReader(second.open()))) == len(expected)
     assert source.read_text() == contents and first.read_bytes() == original
     with pytest.raises(ValueError, match="source CSV"):
         audit.run_audit(source, source)
     with pytest.raises(ValueError, match="previous report"):
         audit.run_audit(source, second, previous=source)
 
-    def fail(url, deadline=None):
+    def fail(*args):
         raise RuntimeError("failure")
 
     monkeypatch.setattr(audit, "collect_checks", fail)
     with pytest.raises(RuntimeError):
         audit.run_audit(source, first)
-    assert source.read_text() == contents and first.read_bytes() == original
+    assert first.read_bytes() == original and source.read_text() == contents
 
 
-def test_per_url_failures_preserve_report_and_continue_workers(tmp_path, monkeypatch):
-    source, previous, output = (
-        tmp_path / name for name in ("sources.csv", "previous.csv", "report.csv")
-    )
+@pytest.mark.parametrize("mode", ["failure", "stall"])
+def test_worker_failures_and_stalls_preserve_complete_report_and_process_exit(
+    tmp_path, mode
+):
+    source, report = tmp_path / "sources.csv", tmp_path / "report.csv"
     urls = [f"{URL}/{i}" for i in range(10)]
     contents = "URL\n" + "\n".join(urls) + "\n"
     source.write_text(contents)
-    old = (NOW - timedelta(days=7)).isoformat()
-    with previous.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=audit.FIELDS)
-        writer.writeheader()
-        writer.writerows(
-            dict(url=url, status="missing", checked_at=old, first_missing_at=old)
-            for url in urls
-        )
+    script = """
+import sys
+from threading import Event
+import audit_source_urls as audit
 
-    def check(url, deadline):
-        if url != urls[-1]:
-            raise RuntimeError("unexpected request failure")
-        return dict(
-            url=url, status="reachable", http_status=200, final_url=url, detail=""
-        )
+def check(url, deadline):
+    if not url.endswith('/0'):
+        if sys.argv[3] == 'stall':
+            Event().wait()
+        raise RuntimeError('unexpected request failure')
+    return dict(url=url, status='reachable', http_status=200, final_url=url, detail='')
 
-    monkeypatch.setattr(audit, "check_url", check)
-    rows = audit.run_audit(source, output, previous=previous, now=NOW, budget_seconds=1)
-    assert [row["url"] for row in rows] == urls
-    assert all(
-        row["status"] == "uncertain" and row["action"] == "investigate"
-        for row in rows[:-1]
+audit.check_url = check
+audit.run_audit(sys.argv[1], sys.argv[2], budget_seconds=0.5)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script, str(source), str(report), mode],
+        cwd=Path(audit.__file__).parent,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
-    assert all("RuntimeError" in row["detail"] for row in rows[:-1])
-    assert all(not row["first_missing_at"] for row in rows)
-    assert rows[-1]["action"] == "keep"
-    assert len(list(csv.DictReader(output.open()))) == len(urls)
+    assert completed.returncode == 0, completed.stderr
+    rows = list(csv.DictReader(report.open()))
+    assert [row["url"] for row in rows] == urls
+    assert rows[0]["action"] == "keep"
+    assert all(
+        row["action"] == "investigate" and not row["first_missing_at"]
+        for row in rows[1:]
+    )
+    reason = "RuntimeError" if mode == "failure" else "budget"
+    assert all(reason in row["detail"] for row in rows[1:])
     assert source.read_text() == contents
 
 
-def test_frequent_runs_do_not_shorten_grace_period():
-    previous = {}
-    for day in range(8):
-        now = NOW + timedelta(days=day)
-        result = audit.missing_history("missing", previous, now)
-        assert result["action"] == ("review_removal" if day == 7 else "watch")
-        previous = dict(result, status="missing", checked_at=now.isoformat())
-
-
-@pytest.mark.parametrize("exit_code", [0, 1])
-def test_workflow_distinguishes_no_history_from_lookup_failure(
-    tmp_path, monkeypatch, exit_code
-):
-    root = Path(__file__).resolve().parents[2]
-    assert not (root / ".github/workflows/source-url-audit.yml").exists()
-    workflow = yaml.safe_load(
-        (root / ".github/workflows/build-embeddings.yml").read_text()
-    )
-    script = next(
-        step["run"]
-        for step in workflow["jobs"]["source-url-audit"]["steps"]
-        if step["name"] == "Download previous report"
-    )
-    gh = tmp_path / "gh"
-    gh.write_text(
-        '#!/bin/sh\ncase "$*" in\n'
-        f'  *"--branch codex/test-url-audit"*) exit {exit_code};;\n'
-        "  *) exit 99;;\nesac\n"
-    )
-    gh.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    monkeypatch.setenv("GH_REPO", "arm/mcp")
-    monkeypatch.setenv("GITHUB_RUN_ID", "100")
-    monkeypatch.setenv("GITHUB_REF_NAME", "codex/test-url-audit")
-    result = subprocess.run(
-        ["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True
-    )
-    assert result.returncode == exit_code
-    assert ("No previous report available" in result.stdout) == (exit_code == 0)
-
-
-def test_budget_publishes_all_rows_without_waiting_for_stalled_requests(
-    tmp_path, monkeypatch
-):
-    sources, previous, report = (
-        tmp_path / name for name in ("sources.csv", "previous.csv", "report.csv")
-    )
-    urls = [f"{URL}/{i}" for i in range(10)]
-    contents = "URL\n" + "\n".join(urls) + "\n"
-    sources.write_text(contents)
-    old = (NOW - timedelta(days=7)).isoformat()
-    with previous.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=audit.FIELDS)
-        writer.writeheader()
-        writer.writerows(
-            dict(url=url, status="missing", checked_at=old, first_missing_at=old)
-            for url in urls
-        )
-    release, finished = Event(), Event()
-    seen = []
-
-    def check(url, deadline):
-        seen.append(url)
-        if url != urls[0]:
-            release.wait(5)  # Deliberately ignore the request timeout/deadline.
-            finished.set()
-        return dict(
-            url=url, status="reachable", http_status=200, final_url=url, detail=""
-        )
-
-    monkeypatch.setattr(audit, "check_url", check)
-    try:
-        rows = audit.run_audit(
-            sources, report, previous=previous, now=NOW, budget_seconds=1
-        )
-        assert not finished.is_set(), "Report waited for a stalled request"
-        assert [row["url"] for row in rows] == urls
-        assert rows[0]["action"] == "keep"
-        assert all(
-            row["action"] == "investigate" and not row["first_missing_at"]
-            for row in rows[1:]
-        )
-        assert all("budget" in row["detail"].lower() for row in rows[1:])
-        assert len(seen) < len(urls), "Queued checks started after the budget expired"
-        assert len(list(csv.DictReader(report.open()))) == len(urls)
-        assert sources.read_text() == contents
-    finally:
-        release.set()
-
-
 def test_budget_expiry_before_confirmation_is_not_missing(monkeypatch):
-    clock = [0]
-    calls = []
+    clock, calls = [0], []
 
     def open_url(request, timeout):
         calls.append(request.full_url)
@@ -291,106 +274,54 @@ def test_budget_expiry_before_confirmation_is_not_missing(monkeypatch):
     assert calls == [URL]
 
 
-def test_stalled_workers_do_not_prevent_process_exit(tmp_path):
-    source, report = tmp_path / "sources.csv", tmp_path / "report.csv"
-    source.write_text(f"URL\n{URL}\n")
-    script = """
-import sys
-from threading import Event
-import audit_source_urls as audit
-
-def stalled_check(url, deadline):
-    Event().wait()
-
-audit.check_url = stalled_check
-audit.run_audit(sys.argv[1], sys.argv[2], budget_seconds=0.1)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script, str(source), str(report)],
-        cwd=Path(audit.__file__).parent,
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    assert result.returncode == 0, result.stderr
-    rows = list(csv.DictReader(report.open()))
-    assert len(rows) == 1 and rows[0]["action"] == "investigate"
-
-
-def test_report_groups_blocked_redirects_and_preserves_other_findings(
-    tmp_path, monkeypatch, capsys
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_workflow_distinguishes_no_history_from_lookup_failure(
+    tmp_path, monkeypatch, exit_code
 ):
-    source, previous, report = (
-        tmp_path / name for name in ("sources.csv", "previous.csv", "report.csv")
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load(
+        (root / ".github/workflows/build-embeddings.yml").read_text()
     )
-    blocked_url = "https://developer.arm.com/guide"
-    community_url = "https://community.arm.com/article"
-    missing_url, error_url, working_url = (
-        URL + suffix for suffix in ("/missing", "/error", "/working")
+    script = next(
+        step["run"]
+        for step in workflow["jobs"]["source-url-audit"]["steps"]
+        if step["name"] == "Download previous report"
     )
-    outcomes = {
-        blocked_url: ("blocked", 403, blocked_url),
-        community_url: ("blocked", 403, "https://developer.arm.com/community/article"),
-        missing_url: ("missing", 404, missing_url),
-        error_url: ("uncertain", 500, error_url),
-        working_url: ("reachable", 200, working_url),
-    }
-    contents = "URL\n" + "\n".join(outcomes) + "\n"
-    source.write_text(contents)
-    old = (NOW - timedelta(days=7)).isoformat()
-    with previous.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=audit.FIELDS)
-        writer.writeheader()
-        writer.writerows(
-            dict(url=url, status="missing", checked_at=old, first_missing_at=old)
-            for url in outcomes
-        )
-
-    def check(url, deadline):
-        status, code, final_url = outcomes[url]
-        return dict(
-            url=url, status=status, http_status=code, final_url=final_url, detail=""
-        )
-
-    monkeypatch.setattr(audit, "check_url", check)
-    rows = audit.run_audit(source, report, previous=previous, now=NOW)
-    summary = capsys.readouterr().out
-    assert [row["action"] for row in rows] == [
-        "retry",
-        "retry",
-        "review_removal",
-        "investigate",
-        "keep",
-    ]
-    assert all(not row["first_missing_at"] for row in rows[:2])
-    assert summary.count("| developer.arm.com | 403 | 2 |") == 1
-    assert "| community.arm.com |" not in summary
-    assert community_url not in summary
-    assert "Access blocked (automatic retry) | 2" in summary
-    assert missing_url in summary and "review_removal" in summary
-    assert error_url in summary
-    assert len(list(csv.DictReader(report.open()))) == len(outcomes)
-    assert source.read_text() == contents
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        + f'  *"--branch codex/test-url-audit"*) exit {exit_code};;\n'
+        + "  *) exit 99;;\nesac\n"
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("GH_REPO", "arm/mcp")
+    monkeypatch.setenv("GITHUB_RUN_ID", "100")
+    monkeypatch.setenv("GITHUB_REF_NAME", "codex/test-url-audit")
+    completed = subprocess.run(
+        ["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert completed.returncode == exit_code
+    assert ("No previous report available" in completed.stdout) == (exit_code == 0)
 
 
-def test_report_summary_limits_individual_followups(capsys):
-    rows = [
-        dict(
-            url=f"{URL}/{i}",
-            status="missing",
-            http_status=404,
-            final_url=f"{URL}/{i}",
-            detail="",
-            checked_at=NOW.isoformat(),
-            first_missing_at=NOW.isoformat(),
-            action="watch",
-        )
+def test_summary_groups_blocked_redirects_and_limits_followups(capsys):
+    blocked = [result(f"{URL}/{i}", "blocked", 403) for i in range(2)]
+    for row in blocked:
+        row.update(final_url="https://developer.arm.com/guide", action="retry")
+    missing = [
+        dict(result(f"{URL}/missing/{i}", "missing", 404), action="watch")
         for i in range(30)
     ]
-    audit.print_summary(rows)
+    error = dict(result(URL + "/error", "uncertain", 500), action="investigate")
+    temporary = dict(
+        result(URL + "/temporary", "temporary_unavailable", 503), action="retry"
+    )
+    audit.print_summary(blocked + missing + [temporary, error])
     summary = capsys.readouterr().out
-    assert f"<{URL}/0>" in summary
-    assert f"<{URL}/19>" in summary
-    assert f"<{URL}/20>" not in summary
-    assert "Showing 20 of 30" in summary
+    assert summary.count("| developer.arm.com | 403 | 2 |") == 1
+    assert "Blocked or temporarily unavailable (automatic retry) | 3" in summary
+    assert "| example.com | 503 | 1 |" in summary
+    assert f"<{URL}/missing/19>" in summary and f"<{URL}/missing/20>" not in summary
+    assert "Showing 20 of 31" in summary and "Other errors (investigate) | 1" in summary
     assert "source-url-audit.csv" in summary
