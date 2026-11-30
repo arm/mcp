@@ -27,7 +27,7 @@ def usable_page(url, final_url, title, body):
     if re.search(r"/(login|signin|sign-in|oauth|authorize)(/|$)", target.path, re.I):
         return False
     if re.search(
-        r"^(access denied|forbidden|just a moment|sign in|log in|login|404|403|page not found|verify you are human)\b",
+        r"^(access denied|forbidden|just a moment|sign in|log in|login|404|403|503|service unavailable|page not found|verify you are human)\b",
         title.strip(),
         re.I,
     ):

@@ -31,6 +31,8 @@ BODY = "Arm GPU Best Practices Developer Guide. " * 10
         ("Just a moment...", BODY, URL, False),
         ("Sign in", BODY, URL, False),
         ("404 Page not found", BODY, URL, False),
+        ("503 Service Unavailable", BODY, URL, False),
+        ("Service Unavailable", BODY, URL, False),
         ("Arm GPU Best Practices Developer Guide", "", URL, False),
         (
             "Arm GPU Best Practices Developer Guide",
@@ -88,6 +90,7 @@ def page_context(monkeypatch):
     [
         (403, 200, "Working guide", True),
         (503, 200, "Working guide", True),
+        (503, 200, "503 Service Unavailable", False),
         (403, None, "Working guide", False),
         (503, None, "Working guide", False),
         (403, 200, "Documentation – Arm Developer", False),
