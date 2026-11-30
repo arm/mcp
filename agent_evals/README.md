@@ -101,9 +101,10 @@ Scenario loading checks that a relative Python verifier script exists.
 ### Configurations
 
 Every configuration has an `id` and an `agent` with `kind` and `model`.
-Optional `agent.reasoning_effort` sets the model's reasoning level. The Codex
-adapter passes it as `model_reasoning_effort`; when omitted, Codex uses its
-own default. Supported levels depend on the selected model. The MEGAHIT
+Optional `agent.reasoning_effort` sets the model's reasoning level. For Codex,
+the adapter defaults it to `medium` when omitted and prints a message to stderr.
+It passes the effective value as `model_reasoning_effort` and records it in the
+agent's saved result. Supported levels depend on the selected model. The MEGAHIT
 example sets both configurations to `medium` so they use the same level.
 Optional `prompt` points to a file relative to the scenario JSON; it can
 refer to a file above the scenario folder. Omitting `prompt` sends only the
@@ -188,7 +189,9 @@ arm-agent-evals run agent_evals/scenarios/megahit-arm64/scenario.json \
 ```
 
 Omit `--repetitions` to use the scenario's configured count. The output path
-must be new and outside any local input or MCP server source. During a run,
+must be outside any local input or MCP server source. If it already exists,
+the runner creates a sibling with a local date and time suffix, such as
+`agent-eval-example-20261130-153045-123456`. During a run,
 the CLI prints setup, agent, and verifier progress to stderr; the final JSON
 summary goes to stdout. Preflight does not fetch Git sources or run build
 commands; `run` checks those and prepared skill files before the first agent

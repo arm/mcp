@@ -33,7 +33,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "run", help="Run agents and verifiers, then save artifacts and a report"
     )
     run.add_argument("scenario", help="Path to a scenario JSON file")
-    run.add_argument("--output", required=True, help="New directory for trial artifacts")
+    run.add_argument("--output", required=True,
+                     help="Directory for trial artifacts; uses a dated sibling if it exists")
     run.add_argument("--repetitions", type=int, help="Run only the first N repetitions")
 
     report = commands.add_parser(

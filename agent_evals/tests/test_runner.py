@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import io
 import os
 import signal
 import socket
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, call, patch
@@ -29,6 +31,84 @@ from agent_evals.runner import (
 
 
 class RunnerTests(unittest.TestCase):
+    def test_existing_output_is_preserved_and_dated_sibling_collisions_are_retried(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            document = {
+                "schema_version": 1, "id": "output-siblings",
+                "task": {"request": "Answer.",
+                         "verifier": {"command": [sys.executable, "-c", "pass"]}},
+                "run": {"execution_target": "local", "repetitions": 1,
+                        "agent_timeout_seconds": 30},
+                "configurations": [
+                    {"id": "test", "agent": {"kind": "test-agent", "model": "test"}},
+                ],
+            }
+            path = root / "scenario.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            scenario = load_scenario(path)
+
+            def run_agent(*args, **kwargs):
+                return ({"status": "completed", "elapsed_seconds": 0.1,
+                         "usage": None, "trace": None, "final_answer": None}, [])
+
+            requested = root / "output"
+            names = ("output", "output-20261130-153045-123456",
+                     "output-20261130-153045-123457")
+            for name in names:
+                progress = []
+                with patch("agent_evals.runner.datetime") as clock:
+                    clock.now.side_effect = [datetime(2026, 11, 30, 15, 30, 45, 123456),
+                                             datetime(2026, 11, 30, 15, 30, 45, 123457),
+                                             datetime(2026, 11, 30, 15, 30, 45, 123457)]
+                    summary = run_scenario(scenario, requested, progress=progress.append,
+                                           adapters={"test-agent": run_agent})
+                actual = root / name
+                self.assertEqual(Path(summary["output"]), actual)
+                self.assertEqual(summary["passed"], 1)
+                self.assertIn(f"Saving run to {actual}", progress)
+                self.assertTrue((actual / "report.md").is_file())
+                marker = actual / "keep.txt"
+                marker.write_text(name, encoding="utf-8")
+            for name in names:
+                self.assertEqual((root / name / "keep.txt").read_text(encoding="utf-8"), name)
+
+    def test_codex_adapter_defaults_effort_and_preserves_explicit_values(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fake_codex = root / "fake-codex"
+            fake_codex.write_text(
+                f"#!{sys.executable}\n"
+                "import json, sys\nfrom pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "Path(args[args.index('-o') + 1]).with_name('args.json').write_text(json.dumps(args))\n"
+                "sys.stdin.read()\n"
+                "print(json.dumps({'type': 'turn.completed'}))\n",
+                encoding="utf-8",
+            )
+            fake_codex.chmod(0o755)
+            for explicit in (None, "high"):
+                with self.subTest(explicit=explicit):
+                    trial = root / (explicit or "default")
+                    workspace = trial / "workspace"
+                    workspace.mkdir(parents=True)
+                    agent = {"kind": "codex", "model": "test"}
+                    if explicit is not None:
+                        agent["reasoning_effort"] = explicit
+                    with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                        result = run_codex({"agent": agent}, [], workspace, trial,
+                                           "Answer.", 10, executable=str(fake_codex))
+                    expected = explicit or "medium"
+                    self.assertEqual(result["status"], "completed")
+                    self.assertEqual(result["reasoning_effort"], expected)
+                    args = json.loads((trial / "args.json").read_text(encoding="utf-8"))
+                    self.assertIn(f'model_reasoning_effort="{expected}"', args)
+                    if explicit is None:
+                        self.assertIn("using default reasoning effort: medium", stderr.getvalue())
+                        self.assertNotIn("reasoning_effort", agent)
+                    else:
+                        self.assertEqual(stderr.getvalue(), "")
+
     def test_skill_read_operands_handle_attached_options_and_redirections(self):
         skill = "/tmp/profile/.agents/skills/example/SKILL.md"
         self.assertEqual(_read_file_operands(f"grep -ename {skill}"), [skill])
@@ -98,6 +178,37 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(_activity_from_trace(trace, ["first", "second", "third", "fourth"]), {
                 "knowledge_base_calls": 2, "skills_read": ["first", "fourth", "second"],
             })
+
+    def test_skill_reads_do_not_require_an_installation_path(self):
+        cases = [
+            ("cat /custom/arm-scan/SKILL.md", ["arm-scan"]),
+            ("head -n 5 arm-scan/SKILL.md", ["arm-scan"]),
+            ("cat /custom/arm-{scan,inspect}/SKILL.md", ["arm-inspect", "arm-scan"]),
+            ("cat /custom/{arm-scan,arm-inspect}/SKILL.md", ["arm-inspect", "arm-scan"]),
+            ("cat SKILL.md", ["unknown"]),
+            ("cat ./SKILL.md", ["unknown"]),
+            ('cat "$SKILLS_ROOT/SKILL.md"', ["unknown"]),
+            ("cat /custom/unrecognized/SKILL.md", ["unknown"]),
+            ("cat > SKILL.md", []),
+            ("cat >> SKILL.md", []),
+            ("echo SKILL.md", []),
+            ("grep SKILL.md other.txt", []),
+            ("cat SKILL.md.backup", []),
+            ("sed -i 's/a/b/' SKILL.md", []),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            trace = Path(temporary) / "agent.jsonl"
+            for command, expected in cases:
+                with self.subTest(command=command):
+                    trace.write_text(json.dumps({
+                        "type": "item.completed", "item": {
+                            "type": "command_execution", "exit_code": 0,
+                            "command": command,
+                        },
+                    }) + "\n", encoding="utf-8")
+                    self.assertEqual(_activity_from_trace(trace, ["arm-scan", "arm-inspect"]), {
+                        "knowledge_base_calls": 0, "skills_read": expected,
+                    })
 
     def test_records_the_image_built_and_launched_for_an_mcp_server(self):
         server = {

@@ -257,7 +257,15 @@ def run_scenario(
                 original = scenario_dir / original
             if output.is_relative_to(original.resolve()):
                 raise RunnerError("output directory must not be inside a local input or server source")
-    output.mkdir(parents=True, exist_ok=False)
+    requested_output = output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            output.mkdir()
+            break
+        except FileExistsError:
+            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            output = requested_output.with_name(f"{requested_output.name}-{timestamp}")
     sources = output / "sources"
     logs = output / "setup-logs"
     trials_dir = output / "trials"
@@ -269,6 +277,7 @@ def run_scenario(
         if progress is not None:
             progress(message)
 
+    announce(f"Saving run to {output}")
     announce(f"Preparing {scenario.id}: {total_trials} trial(s)")
     run_metadata = {
         "scenario": str(scenario.path), "scenario_id": scenario.id,

@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -87,10 +88,6 @@ def _usage_from_trace(path: Path) -> tuple[dict[str, int | None], bool]:
     return usage, completed
 
 
-_SKILL_PATH = re.compile(
-    r"(?:^|/)\.agents/skills/(?:([^/{}\s'\"`]+)|\{([^{}]+)\})/SKILL\.md"
-    r"(?=$|[^A-Za-z0-9_.-])"
-)
 _READ_COMMANDS = {"cat", "sed", "head", "tail", "less", "more", "grep", "awk", "nl"}
 _SHELL_PUNCTUATION = set(";&|<>()")
 _VALUE_OPTIONS = {
@@ -202,9 +199,15 @@ def _activity_from_trace(path: Path, installed: list[str]) -> dict[str, Any] | N
                         words[1] in ("-c", "-lc", "-ic")):
                     command = words[2]
                 for file in _read_file_operands(command):
-                    for match in _SKILL_PATH.finditer(file):
-                        names = (match.group(1),) if match.group(1) else match.group(2).split(",")
-                        skills_read.update(name for name in names if name in known_skills)
+                    if Path(file).name != "SKILL.md":
+                        continue
+                    parent = Path(file).parent.name
+                    # Recognize names independently of the installation directory.
+                    # Also handle shell shorthand such as arm-{scan,inspect}.
+                    brace = re.fullmatch(r"([^{}]*)\{([^{}]+)\}([^{}]*)", parent)
+                    names = ({brace[1] + name + brace[3] for name in brace[2].split(",")}
+                             if brace else {parent})
+                    skills_read.update(names & known_skills or {"unknown"})
     except (OSError, UnicodeError):
         return None
     if not saw_event:
@@ -309,9 +312,10 @@ def run_codex(
         "-C", str(workspace), "-m", configuration["agent"]["model"],
         "-o", str(final_answer),
     ]
-    if "reasoning_effort" in configuration["agent"]:
-        args.extend(["-c", f"model_reasoning_effort="
-                     f"{_toml_value(configuration['agent']['reasoning_effort'])}"])
+    reasoning_effort = configuration["agent"].get("reasoning_effort", "medium")
+    if "reasoning_effort" not in configuration["agent"]:
+        print("Codex: using default reasoning effort: medium", file=sys.stderr, flush=True)
+    args.extend(["-c", f"model_reasoning_effort={_toml_value(reasoning_effort)}"])
     if docker_access:
         try:
             docker_socket = _docker_socket()
@@ -410,6 +414,7 @@ def run_codex(
               "interrupted" if process.returncode < 0 else "failed")
     result = {
         "status": status,
+        "reasoning_effort": reasoning_effort,
         "exit_code": process.returncode,
         "elapsed_seconds": round(elapsed, 3),
         "usage": usage,
