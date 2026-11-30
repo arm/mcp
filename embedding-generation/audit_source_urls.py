@@ -202,8 +202,13 @@ def collect_checks(urls, budget_seconds):
             try:
                 result = check_url(url, deadline=deadline)
             except Exception as error:
-                completed.put((url, error))
-                return
+                result = dict(
+                    url=url,
+                    status="uncertain",
+                    http_status="",
+                    final_url=url,
+                    detail=f"URL check failed: {type(error).__name__}: {error}",
+                )
             completed.put((url, result))
 
     # Daemon workers let report writing and process exit proceed even when DNS
@@ -216,8 +221,6 @@ def collect_checks(urls, budget_seconds):
                 url, result = completed.get(timeout=max(0, deadline - time.monotonic()))
             except Empty:
                 break
-            if isinstance(result, Exception):
-                raise result
             results[url] = result
             if len(results) % 100 == 0:
                 print(

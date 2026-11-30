@@ -142,10 +142,47 @@ def test_reports_check_both_columns_deduplicate_and_preserve_inputs(
     def fail(url, deadline=None):
         raise RuntimeError("failure")
 
-    monkeypatch.setattr(audit, "check_url", fail)
+    monkeypatch.setattr(audit, "collect_checks", fail)
     with pytest.raises(RuntimeError):
         audit.run_audit(source, first)
     assert source.read_text() == contents and first.read_bytes() == original
+
+
+def test_per_url_failures_preserve_report_and_continue_workers(tmp_path, monkeypatch):
+    source, previous, output = (
+        tmp_path / name for name in ("sources.csv", "previous.csv", "report.csv")
+    )
+    urls = [f"{URL}/{i}" for i in range(10)]
+    contents = "URL\n" + "\n".join(urls) + "\n"
+    source.write_text(contents)
+    old = (NOW - timedelta(days=7)).isoformat()
+    with previous.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=audit.FIELDS)
+        writer.writeheader()
+        writer.writerows(
+            dict(url=url, status="missing", checked_at=old, first_missing_at=old)
+            for url in urls
+        )
+
+    def check(url, deadline):
+        if url != urls[-1]:
+            raise RuntimeError("unexpected request failure")
+        return dict(
+            url=url, status="reachable", http_status=200, final_url=url, detail=""
+        )
+
+    monkeypatch.setattr(audit, "check_url", check)
+    rows = audit.run_audit(source, output, previous=previous, now=NOW, budget_seconds=1)
+    assert [row["url"] for row in rows] == urls
+    assert all(
+        row["status"] == "uncertain" and row["action"] == "investigate"
+        for row in rows[:-1]
+    )
+    assert all("RuntimeError" in row["detail"] for row in rows[:-1])
+    assert all(not row["first_missing_at"] for row in rows)
+    assert rows[-1]["action"] == "keep"
+    assert len(list(csv.DictReader(output.open()))) == len(urls)
+    assert source.read_text() == contents
 
 
 def test_frequent_runs_do_not_shorten_grace_period():

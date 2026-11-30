@@ -164,7 +164,9 @@ record with a nonempty description or parsed body means `status=content_availabl
 `action=keep`. Its `final_url` links to the backend Markdown file and `http_status`
 is blank: the public dashboard page was not checked. Missing/empty records or a
 failed backend fetch mean `uncertain` / `investigate`, never missing or eligible
-for removal. Backend verification takes at most 90 seconds of the audit budget.
+for removal. Comments, empty HTML and empty code fences do not count as content;
+actual prose and nonempty code examples do. Backend verification takes at most
+90 seconds of the audit budget.
 This reuses the embedding pipeline's package parser without changing ingestion.
 
 For all other URLs, the workflow uses lightweight HTTP checks. For HTTP 403 responses, it
@@ -173,8 +175,10 @@ and waits for rendered content. A successful browser check changes the result
 to `reachable` or `redirected` with `action=keep`; `detail` records the browser
 verification. Login/error pages and known empty Arm documentation/dashboard
 shells cannot qualify as working, including after redirects. Browser 403/503
-challenges may resolve within the existing 25-second page limit; only a later
-2xx response with usable content qualifies. Browser checks share the same 45-minute audit
+challenges may resolve within the 25-second page limit, which covers page
+creation, navigation, content reads and cleanup. Only a 2xx response with usable
+content completed within that limit qualifies. A failed or timed-out page stays
+unverified while other checks continue. Browser checks share the same 45-minute audit
 budget and keep completed results if the browser stalls. They use no user login,
 private browser profile, or special access credentials.
 
@@ -199,9 +203,10 @@ before its first request and two seconds before confirming a missing response.
 URL checks have a 45-minute budget within the 60-minute job.
 When the budget expires, completed results are kept and unfinished or unchecked
 URLs are reported as `investigate`, resetting their missing history. The report
-still includes every URL. Unexpected audit failures publish no new report;
-check the audit job's result. Any later source cleanup still needs the normal
-embedding rebuild.
+still includes every URL. An exception checking one URL records `uncertain` /
+`investigate` for that URL and does not stop the report. Invalid input or a failure
+to write the report still fails the job; check its result. Any later source cleanup
+still needs the normal embedding rebuild.
 
 To test a pushed branch without building embeddings, dispatch the existing
 workflow with `audit_only=true` and `dry_run=true` (replace `YOUR_BRANCH`):

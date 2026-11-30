@@ -62,7 +62,10 @@ def usable_page(url, final_url, title, body):
 async def verify_page(context, url, deadline):
     from playwright.async_api import Error
 
-    page = await context.new_page()
+    expires = min(deadline, time.monotonic() + 25)
+    if expires <= time.monotonic():
+        return None
+    page, result = None, None
     navigation = {}
 
     def record_response(response):
@@ -72,39 +75,48 @@ async def verify_page(context, url, deadline):
         ):
             navigation.update(http_status=response.status, final_url=response.url)
 
-    page.on("response", record_response)
-    expires = min(deadline, time.monotonic() + 25)
     try:
-        remaining = max(1, (expires - time.monotonic()) * 1000)
-        await page.goto(url, wait_until="domcontentloaded", timeout=remaining)
-        while time.monotonic() < expires:
-            code = navigation.get("http_status", 0)
-            # JavaScript challenges can navigate from 403/503 to a usable page.
-            if code >= 400 and code not in {403, 503}:
-                return None
-            try:
-                title = await page.title()
-                body = await page.locator("body").inner_text(
-                    timeout=max(1, (expires - time.monotonic()) * 1000)
-                )
-                login = await page.locator('input[type="password"]:visible').count()
+        # The timeout covers setup and every browser call, not only navigation.
+        async with asyncio.timeout(max(0, expires - time.monotonic())):
+            page = await context.new_page()
+            page.on("response", record_response)
+            remaining = max(1, (expires - time.monotonic()) * 1000)
+            await page.goto(url, wait_until="domcontentloaded", timeout=remaining)
+            while time.monotonic() < expires:
                 code = navigation.get("http_status", 0)
-                if (
-                    200 <= code < 300
-                    and not login
-                    and usable_page(url, page.url, title, body)
-                ):
-                    return dict(
-                        url=url, final_url=page.url, http_status=code, title=title
+                # JavaScript challenges can navigate from 403/503 to a usable page.
+                if code >= 400 and code not in {403, 503}:
+                    break
+                try:
+                    title = await page.title()
+                    body = await page.locator("body").inner_text(
+                        timeout=max(1, (expires - time.monotonic()) * 1000)
                     )
-            except Error:
-                pass  # A client-side redirect may replace the current document.
-            await asyncio.sleep(0.25)
-    except Error:
-        pass  # A failed browser check cannot upgrade an uncertain HTTP result.
+                    login = await page.locator('input[type="password"]:visible').count()
+                    code = navigation.get("http_status", 0)
+                    if (
+                        200 <= code < 300
+                        and not login
+                        and usable_page(url, page.url, title, body)
+                    ):
+                        result = dict(
+                            url=url, final_url=page.url, http_status=code, title=title
+                        )
+                        break
+                except Error:
+                    pass  # A client-side redirect may replace the current document.
+                await asyncio.sleep(min(0.25, max(0, expires - time.monotonic())))
+    except (Error, TimeoutError):
+        result = None
     finally:
-        await page.close()
-    return None
+        if page is not None:
+            try:
+                # Cleanup shares the same deadline, even after a timed-out read.
+                async with asyncio.timeout(max(0, expires - time.monotonic())):
+                    await page.close()
+            except (Error, TimeoutError):
+                result = None
+    return result if time.monotonic() < expires else None
 
 
 async def run(urls, output, budget_seconds, channel):

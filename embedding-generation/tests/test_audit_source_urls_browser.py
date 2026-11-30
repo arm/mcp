@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -123,7 +124,9 @@ def test_browser_challenges_require_later_success_before_deadline(
         sys.modules, "playwright.async_api", SimpleNamespace(Error=RuntimeError)
     )
     monkeypatch.setattr(browser, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(browser, "asyncio", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(
+        browser, "asyncio", SimpleNamespace(sleep=advance, timeout=asyncio.timeout)
+    )
     context = SimpleNamespace(new_page=AsyncMock(return_value=page))
     result = asyncio.run(browser.verify_page(context, URL, deadline=1.0))
     assert (result is not None) is expected
@@ -135,6 +138,107 @@ def test_browser_challenges_require_later_success_before_deadline(
     else:
         assert clock[0] == 0
     page.close.assert_awaited_once()
+
+
+@pytest.fixture
+def page_context(monkeypatch):
+    callbacks = {}
+    body = SimpleNamespace(inner_text=AsyncMock(return_value=BODY))
+    password = SimpleNamespace(count=AsyncMock(return_value=0))
+    page = SimpleNamespace(
+        main_frame=object(),
+        url=URL,
+        on=lambda name, callback: callbacks.update({name: callback}),
+        title=AsyncMock(return_value="Working guide"),
+        locator=lambda selector: body if selector == "body" else password,
+        close=AsyncMock(),
+    )
+
+    async def goto(*args, **kwargs):
+        callbacks["response"](
+            SimpleNamespace(
+                request=SimpleNamespace(is_navigation_request=lambda: True),
+                frame=page.main_frame,
+                status=200,
+                url=URL,
+            )
+        )
+
+    page.goto = goto
+    context = SimpleNamespace(new_page=AsyncMock(return_value=page))
+    monkeypatch.setitem(
+        sys.modules, "playwright.async_api", SimpleNamespace(Error=RuntimeError)
+    )
+    return context, page, body, password
+
+
+@pytest.mark.parametrize(
+    "stage", ["new_page", "goto", "title", "body", "password", "close"]
+)
+def test_page_deadline_covers_every_browser_operation(page_context, stage):
+    context, page, body, password = page_context
+    target, attribute = {
+        "new_page": (context, "new_page"),
+        "goto": (page, "goto"),
+        "title": (page, "title"),
+        "body": (body, "inner_text"),
+        "password": (password, "count"),
+        "close": (page, "close"),
+    }[stage]
+    original = getattr(target, attribute)
+    cancelled = []
+
+    async def stall(*args, **kwargs):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(True)
+
+    setattr(target, attribute, stall)
+
+    async def scenario():
+        started = time.monotonic()
+        result = await asyncio.wait_for(
+            browser.verify_page(context, URL, started + 0.05), timeout=0.5
+        )
+        assert result is None and cancelled
+        assert time.monotonic() - started < 0.5
+        setattr(target, attribute, original)
+        # A timed-out URL must not prevent the next page from being checked.
+        result = await browser.verify_page(context, URL, time.monotonic() + 1)
+        assert result and result["http_status"] == 200
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("stage", ["new_page", "close"])
+def test_page_lifecycle_errors_remain_unverified(page_context, stage):
+    context, page, _, _ = page_context
+    setattr(
+        context if stage == "new_page" else page,
+        stage,
+        AsyncMock(side_effect=RuntimeError("browser failure")),
+    )
+    assert asyncio.run(browser.verify_page(context, URL, time.monotonic() + 1)) is None
+
+
+def test_late_browser_result_is_never_accepted(page_context, monkeypatch):
+    context, page, _, _ = page_context
+    clock = [0.0]
+
+    async def late_title():
+        clock[0] = 2.0
+        return "Working guide"
+
+    page.title = late_title
+    monkeypatch.setattr(browser, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    assert asyncio.run(browser.verify_page(context, URL, deadline=1.0)) is None
+
+
+def test_expired_browser_budget_never_opens_page(page_context):
+    context, _, _, _ = page_context
+    assert asyncio.run(browser.verify_page(context, URL, deadline=0)) is None
+    context.new_page.assert_not_awaited()
 
 
 def test_partial_browser_results_survive_a_stalled_browser(monkeypatch):
