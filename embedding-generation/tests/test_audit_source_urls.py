@@ -38,8 +38,11 @@ def result(url, status="reachable", code=200):
         ([401], "blocked"),
         ([403], "blocked"),
         ([429], "blocked"),
-        ([500], "uncertain"),
-        ([0], "uncertain"),
+        ([500, 500], "uncertain"),
+        ([502, 200], "redirected"),
+        ([504, 200], "redirected"),
+        ([0, 0], "uncertain"),
+        ([-1, 200], "redirected"),
         ([200], "redirected"),
     ],
 )
@@ -50,6 +53,8 @@ def test_http_outcomes(monkeypatch, codes, status):
     def open_url(request, timeout):
         assert request.get_method() == "GET"
         code = next(remaining)
+        if code == -1:
+            raise TimeoutError("timed out")
         if not code:
             raise URLError("offline")
         if code >= 400:
@@ -97,15 +102,30 @@ def test_503_respects_retry_after_without_delaying_the_report(
     audit.verify_in_browser([checked], budget_seconds=10)
 
 
-def test_seven_full_days_and_stale_history():
+def test_weekly_observation_dates_and_stale_history():
     previous = {}
     for day in range(8):
         now = NOW + timedelta(days=day)
         checked = audit.missing_history("missing", previous, now)
         assert checked["action"] == ("review_removal" if day == 7 else "watch")
         previous = dict(checked, status="missing", checked_at=now.isoformat())
+    # Cron jitter must not delay the second weekly report's review list.
+    first = NOW + timedelta(hours=9, minutes=20)
+    previous = dict(
+        status="missing",
+        checked_at=first.isoformat(),
+        first_missing_at=first.isoformat(),
+    )
     assert (
-        audit.missing_history("missing", previous, NOW + timedelta(days=22))["action"]
+        audit.missing_history(
+            "missing", previous, first + timedelta(days=7, minutes=-15)
+        )["action"]
+        == "review_removal"
+    )
+    assert (
+        audit.missing_history(
+            "missing", previous, first + timedelta(days=14, minutes=10)
+        )["action"]
         == "watch"
     )
 
@@ -171,7 +191,7 @@ def test_report_scope_history_and_source_preservation(tmp_path, monkeypatch):
     assert all(row["action"] == "watch" for row in rows)
     original = first.read_bytes()
 
-    def browser_verify(checks, budget_seconds, channel):
+    def browser_verify(checks, budget_seconds):
         assert 0 < budget_seconds <= audit.AUDIT_BUDGET_SECONDS
         assert checks[2]["status"] == "blocked"
         checks[2].update(status="reachable", http_status=200, detail="Browser verified")

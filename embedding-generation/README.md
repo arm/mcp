@@ -148,61 +148,42 @@ Regenerate chunks and vector artifacts to publish changes to this parsing code.
 
 ## Weekly source URL report
 
-The existing **Build Offline Embedding Pipeline** runs an independent URL audit
-on `main` every Sunday at 09:00 UTC and on manually selected branches. Download its `source-url-audit`
-artifact for one row per unique in-scope URL, including transcript URLs. This job only
-reports; it never edits sources, deletes rows, or gates embedding publication.
+**Build Offline Embedding Pipeline** audits source and transcript URLs every Sunday
+and on manual runs. It includes Learning Path public links and excludes Dashboard
+URLs, whose records are managed during embedding acquisition. The audit reports
+findings without editing sources or gating embedding publication.
 
-Two GET responses of 404/410 mean `watch`. If missing observations persist for
-at least seven days, the report flags `review_removal` for manual review.
-Recovery, blocked access or uncertainty resets the interval; missing/invalid
-history or gaps over 14 days restart it. Redirects are followed.
+| Observation | Report action |
+| --- | --- |
+| Working HTTP page, or usable page verified in Chromium | `keep` |
+| Two HTTP 404/410 responses in one check | `watch` |
+| Still missing in reports at least seven UTC calendar dates apart | `review_removal` |
+| Blocked access or unresolved HTTP 503 | `retry` |
+| Other errors, unfinished checks, or a browser-observed 404/410 | `investigate` |
 
-The audit checks Learning Path public links, other CSV source URLs, and transcript
-URLs. Ecosystem Dashboard URLs are excluded: their records are already reconciled
-against the backend repository during embedding acquisition.
+UTC dates make weekly comparisons independent of cron start-time jitter. Recovery,
+blocked access or uncertainty resets missing history. Reports last **14 days**;
+a missing artifact, invalid history or observation gap over 14 days starts fresh,
+so a skipped week may restart the observation period. The summary prioritizes up
+to 20 follow-ups; the CSV contains every in-scope result.
 
-HTTP 401/429 responses mean `blocked` / `retry`. HTTP 503 gets one retry with a
-two-second delay, honoring `Retry-After` seconds or dates. Server-requested waits
-over 20 seconds or beyond the remaining budget are deferred to the next run.
-Unresolved 503s mean `temporary_unavailable` / `retry`, grouped by site.
-HTTP 403 and unresolved 503 responses get an optional isolated Chromium check,
-unless a `Retry-After` wait was deferred; only a 2xx navigation with usable rendered content means
-`keep`. Login/error pages and empty Arm documentation shells remain unverified,
-including after redirects. Browser challenges may resolve within the 25-second
-page deadline. Other errors mean `uncertain` / `investigate`.
-Blocked, temporarily unavailable and uncertain results never qualify for removal
-and are checked next run. A 503 followed by one 404/410 remains uncertain:
-two missing responses are required before the seven-day observation window starts.
-HTTP-only success checks availability, not page content or anchors.
+HTTP checks retry network failures and common 5xx responses once. Optional Chromium
+fallback checks 403/503 responses within a 25-second page limit. All checks share a
+45-minute budget inside the 60-minute job; completed results survive stalled checks.
+Removal is manual and requires an embedding rebuild/promotion. Published Learning
+Paths can be rediscovered after deleting their CSV row.
 
-The summary groups access restrictions by destination site and shows at most 20
-individual follow-ups. The CSV includes every in-scope URL and its missing history.
-History comes from the latest available report among the last ten completed runs
-on the same branch. Reports are retained for 14 days. Eight HTTP workers share a
-45-minute audit budget within the 60-minute job; stalled checks remain uncertain
-while completed results are retained. Browser checks share this budget and run in
-an isolated process, without user credentials or a private browser profile.
-The report is published atomically; invalid input or a write failure fails the job.
-
-To run only the report, dispatch **Build Offline Embedding Pipeline** with
-`audit_only=true` and `dry_run=true` on the selected branch. Download its
-`source-url-audit` artifact. A branch without prior reports starts fresh.
-
-For a local report with Python 3.13+:
+To check a branch, run this workflow with `audit_only=true` and `dry_run=true`, then
+download `source-url-audit` from the run's artifacts. For local Python 3.13+ use:
 
 ```sh
-python3.13 -m pip install --require-hashes --only-binary=:all: -r embedding-generation/requirements-source-url-audit.txt
-python3.13 -m playwright install --no-shell chromium
-python3.13 embedding-generation/audit_source_urls.py \
-  embedding-generation/vector-db-sources.csv --output report.csv --browser-fallback
+python -m pip install --require-hashes --only-binary=:all: -r embedding-generation/requirements-source-url-audit.txt
+python -m playwright install --no-shell chromium
+python embedding-generation/audit_source_urls.py embedding-generation/vector-db-sources.csv --output report.csv --browser-fallback
 ```
 
-Add `--previous-report previous.csv` to carry missing history forward. Omit
-`--browser-fallback` for HTTP-only checks using the Python standard library.
-Browser fallback requires a POSIX host so a stalled browser process can be stopped.
-Its optional dependencies and wheel hashes are pinned in
-`requirements-source-url-audit.txt`.
+Add `--previous-report previous.csv` to compare reports. Omit `--browser-fallback`
+for standard-library-only HTTP checks. Browser fallback requires Linux or macOS.
 
 ## Discover developer.arm.com Sources
 

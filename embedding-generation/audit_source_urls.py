@@ -38,6 +38,7 @@ FIELDS = [
 ]
 MISSING = {404, 410}
 BLOCKED = {401, 403, 429}
+RETRYABLE = MISSING | {0, 500, 502, 503, 504}
 AUDIT_BUDGET_SECONDS = 45 * 60
 RETRY_DEFERRED = "Retry deferred"
 
@@ -101,10 +102,12 @@ def check_url(url, deadline=float("inf")):
             or delay >= deadline - time.monotonic()
             or (attempt == 1 and retry_after)
         ):
-            reason = f"Retry-After: {retry_after}" if retry_after else "insufficient budget"
+            reason = (
+                f"Retry-After: {retry_after}" if retry_after else "insufficient budget"
+            )
             detail = f"{RETRY_DEFERRED}: {reason}; check next run"
             break
-        if code not in MISSING | {503} or attempt == 1:
+        if code not in RETRYABLE or attempt == 1:
             break
     status = "uncertain"
     if missing_responses == 2:
@@ -143,7 +146,11 @@ def missing_history(status, previous, now):
                 first = started
         except (KeyError, ValueError, TypeError):
             pass  # Invalid, naive or missing timestamps cannot establish history.
-    action = "review_removal" if now - first >= timedelta(days=7) else "watch"
+    # Compare UTC report dates so weekly cron start delays cannot add a week.
+    elapsed = (
+        now.astimezone(timezone.utc).date() - first.astimezone(timezone.utc).date()
+    )
+    action = "review_removal" if elapsed >= timedelta(days=7) else "watch"
     return dict(first_missing_at=first.isoformat(), action=action)
 
 
@@ -158,8 +165,7 @@ def is_dashboard_url(url):
         return False  # Malformed URLs still need an uncertain report entry.
 
 
-def collect_checks(urls, budget_seconds):
-    deadline = time.monotonic() + budget_seconds
+def collect_checks(urls, deadline):
     pending, completed = Queue(), Queue()
     stopped = Event()
     results = {}
@@ -206,7 +212,7 @@ def collect_checks(urls, budget_seconds):
     return [results.get(url, budget_exhausted(url)) for url in urls]
 
 
-def verify_in_browser(checks, budget_seconds, channel="chromium"):
+def verify_in_browser(checks, budget_seconds):
     blocked = {
         row["url"]: row
         for row in checks
@@ -216,7 +222,9 @@ def verify_in_browser(checks, budget_seconds, channel="chromium"):
     if not blocked or budget_seconds <= 0:
         return
     print(
-        f"Browser-verifying {len(blocked)} unverified URLs...", file=sys.stderr, flush=True
+        f"Browser-verifying {len(blocked)} unverified URLs...",
+        file=sys.stderr,
+        flush=True,
     )
     with TemporaryDirectory(prefix="source-url-browser-") as temporary:
         source, output = (
@@ -230,8 +238,6 @@ def verify_in_browser(checks, budget_seconds, channel="chromium"):
             str(output),
             "--budget-seconds",
             str(budget_seconds),
-            "--channel",
-            channel,
         ]
         # Keep completed browser results even if Chromium or its driver stalls.
         with subprocess.Popen(
@@ -258,7 +264,17 @@ def verify_in_browser(checks, budget_seconds, channel="chromium"):
                 except json.JSONDecodeError:
                     continue  # Killing the child may leave its last line partial.
                 row = blocked.get(result.get("url"))
-                if row is not None and 200 <= result.get("http_status", 0) < 300:
+                if row is None:
+                    continue
+                code = result.get("http_status", 0)
+                if code in MISSING:
+                    row.update(
+                        status="uncertain",
+                        http_status=code,
+                        final_url=result["final_url"],
+                        detail=f"Browser saw HTTP {code}; investigate before removal",
+                    )
+                elif 200 <= code < 300:
                     row.update(
                         status="redirected"
                         if result["final_url"] != row["url"]
@@ -285,7 +301,7 @@ def print_summary(results):
     for action, label in (
         ("keep", "Working pages"),
         ("retry", "Blocked or temporarily unavailable (automatic retry)"),
-        ("watch", "Missing (watch for seven days)"),
+        ("watch", "Missing (watch until next weekly report)"),
         ("review_removal", "Persistent missing (manual removal review)"),
         ("investigate", "Other errors (investigate)"),
     ):
@@ -337,7 +353,6 @@ def run_audit(
     now=None,
     budget_seconds=AUDIT_BUDGET_SECONDS,
     browser_fallback=False,
-    browser_channel="chromium",
 ):
     sources, output = Path(sources), Path(output)
     if output.resolve() == sources.resolve() or (
@@ -370,9 +385,9 @@ def run_audit(
     print(f"Checking {len(urls)} unique URLs...", file=sys.stderr, flush=True)
     started = time.monotonic()
     deadline = started + budget_seconds
-    checks = collect_checks(urls, max(0, deadline - time.monotonic()))
+    checks = collect_checks(urls, deadline)
     if browser_fallback:
-        verify_in_browser(checks, deadline - time.monotonic(), browser_channel)
+        verify_in_browser(checks, deadline - time.monotonic())
     for check in checks:
         check.update(
             checked_at=now.isoformat(),
@@ -404,14 +419,12 @@ if __name__ == "__main__":
         action="store_true",
         help="Verify HTTP 403/503 responses with Playwright Chromium",
     )
-    parser.add_argument("--browser-channel", default="chromium")
     args = parser.parse_args()
     if sys.version_info < (3, 13):
-        parser.error("Use Python 3.13 or later for HTTP 308 redirect support")
+        parser.error("Use Python 3.13+, matching the embedding workflow runtime")
     run_audit(
         args.sources,
         args.output,
         args.previous_report,
         browser_fallback=args.browser_fallback,
-        browser_channel=args.browser_channel,
     )

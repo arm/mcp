@@ -77,6 +77,9 @@ async def verify_page(context, url, deadline):
             await page.goto(url, wait_until="domcontentloaded", timeout=remaining)
             while time.monotonic() < expires:
                 code = navigation.get("http_status", 0)
+                if code in {404, 410}:
+                    result = dict(url=url, final_url=page.url, http_status=code)
+                    break
                 # JavaScript challenges can navigate from 403/503 to a usable page.
                 if code >= 400 and code not in {403, 503}:
                     break
@@ -112,13 +115,13 @@ async def verify_page(context, url, deadline):
     return result if time.monotonic() < expires else None
 
 
-async def run(urls, output, budget_seconds, channel):
+async def run(urls, output, budget_seconds):
     from playwright.async_api import async_playwright
 
     deadline = time.monotonic() + budget_seconds
     pending = iter(urls)
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True, channel=channel)
+        browser = await playwright.chromium.launch(headless=True)
         try:
             context = await browser.new_context()
             with output.open("w", encoding="utf-8") as handle:
@@ -154,13 +157,11 @@ if __name__ == "__main__":
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--budget-seconds", type=float, required=True)
-    parser.add_argument("--channel", default="chromium")
     args = parser.parse_args()
     asyncio.run(
         run(
             json.loads(args.input.read_text()),
             args.output,
             args.budget_seconds,
-            args.channel,
         )
     )

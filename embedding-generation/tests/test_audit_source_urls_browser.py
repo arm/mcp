@@ -86,19 +86,21 @@ def page_context(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "initial_status,later_status,title,expected",
+    "initial_status,later_status,title,expected_code",
     [
-        (403, 200, "Working guide", True),
-        (503, 200, "Working guide", True),
-        (503, 200, "503 Service Unavailable", False),
-        (403, None, "Working guide", False),
-        (503, None, "Working guide", False),
-        (403, 200, "Documentation – Arm Developer", False),
-        (404, 200, "Working guide", False),
+        (403, 200, "Working guide", 200),
+        (503, 200, "Working guide", 200),
+        (503, 200, "503 Service Unavailable", None),
+        (403, None, "Working guide", None),
+        (503, None, "Working guide", None),
+        (403, 200, "Documentation – Arm Developer", None),
+        (404, 200, "Working guide", 404),
+        (410, None, "Working guide", 410),
+        (403, 404, "Working guide", 404),
     ],
 )
 def test_browser_challenges_require_later_success_before_deadline(
-    page_context, monkeypatch, initial_status, later_status, title, expected
+    page_context, monkeypatch, initial_status, later_status, title, expected_code
 ):
     context, page, _, _ = page_context
     page.title.return_value = title
@@ -118,14 +120,16 @@ def test_browser_challenges_require_later_success_before_deadline(
         browser, "asyncio", SimpleNamespace(sleep=advance, timeout=asyncio.timeout)
     )
     result = asyncio.run(browser.verify_page(context, URL, deadline=1.0))
-    assert (result is not None) is expected
-    if expected:
+    assert (result or {}).get("http_status") == expected_code
+    if expected_code == 200:
         assert result["http_status"] == 200
         assert 0 < clock[0] < 1.0
-    elif initial_status in {403, 503}:
+    elif expected_code is None and initial_status in {403, 503}:
         assert clock[0] == 1.0
-    else:
+    elif initial_status in {404, 410}:
         assert clock[0] == 0
+    else:
+        assert 0 < clock[0] < 1.0
     page.close.assert_awaited_once()
 
 
@@ -199,10 +203,17 @@ def test_expired_browser_budget_never_opens_page(page_context):
 
 
 @pytest.mark.parametrize(
-    "mode,code", [("failure", 403), ("stall", 403), ("stall", 503)]
+    "mode,code,browser_code",
+    [
+        ("failure", 403, 0),
+        ("stall", 403, 200),
+        ("stall", 503, 200),
+        ("missing", 403, 404),
+        ("missing", 403, 410),
+    ],
 )
 def test_browser_failure_or_stall_preserves_unverified_and_completed_results(
-    monkeypatch, mode, code
+    monkeypatch, mode, code, browser_code
 ):
     checks = [
         dict(
@@ -224,12 +235,22 @@ if sys.argv[3] == 'failure':
     raise SystemExit(1)
 url = json.loads(Path(sys.argv[1]).read_text())[0]
 with Path(sys.argv[2]).open('w') as output:
-    output.write(json.dumps(dict(url=url, final_url=url, http_status=200, title='Working guide')) + '\n')
+    output.write(json.dumps(dict(url=url, final_url=url, http_status=int(sys.argv[4]), title='Working guide')) + '\n')
     output.flush()
-time.sleep(60)
+if sys.argv[3] == 'stall':
+    time.sleep(60)
 """
         process = popen(
-            [sys.executable, "-c", script, command[2], command[3], mode], **kwargs
+            [
+                sys.executable,
+                "-c",
+                script,
+                command[2],
+                command[3],
+                mode,
+                str(browser_code),
+            ],
+            **kwargs,
         )
         started.append(process)
         return process
@@ -238,7 +259,11 @@ time.sleep(60)
     audit.verify_in_browser(checks, budget_seconds=1)
     assert started[0].poll() is not None
     unchanged = "blocked" if code == 403 else "temporary_unavailable"
-    assert checks[0]["status"] == ("reachable" if mode == "stall" else unchanged)
+    expected = {"stall": "reachable", "missing": "uncertain"}.get(mode, unchanged)
+    assert checks[0]["status"] == expected
+    if mode == "missing":
+        assert checks[0]["http_status"] == browser_code
+        assert f"Browser saw HTTP {browser_code}" in checks[0]["detail"]
     if mode == "stall":
         assert f"after HTTP {code}" in checks[0]["detail"]
     assert checks[1]["status"] == unchanged
