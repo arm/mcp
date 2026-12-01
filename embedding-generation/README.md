@@ -291,10 +291,10 @@ meaningful query parameters, fragments, and resource paths while ignoring
 
 View aggregate results in the terminal or GitHub Actions Summary. Download
 `retrieval-smoke-*` or `retrieval-benchmark` Actions artifacts for individual
-question results. The recurring job compares against a compatible benchmark
-report from the latest successful run of the same workflow and branch. If that
-report is unavailable or incompatible, it shows current results only. Comparisons
-require unchanged category labels. Older reports without saved category labels
+question results. The recurring job looks for the newest complete benchmark report
+from a successful run of this workflow on the same branch. If the report is
+unavailable or incompatible, it shows current results only. Comparisons require
+unchanged category labels. Older reports without saved category labels
 cannot be used as baselines; the next completed report establishes a new baseline.
 
 New sources need a rebuilt local corpus: building the MCP image alone uses its

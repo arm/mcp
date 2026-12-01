@@ -448,7 +448,7 @@ jobs:
         if: ${{ always() }}
         run: docker logout ghcr.io
 
-      - name: Find benchmark report from latest successful run
+      - name: Find the latest complete benchmark report
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -457,16 +457,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/retrieval-baseline"
-          run="$(gh run list --workflow build-embeddings.yml --branch "$GITHUB_REF_NAME" \
-            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [[ -n "$run" && "$run" != "$GITHUB_RUN_ID" ]]; then
+          runs="$(gh api --paginate "repos/${GH_REPO}/actions/artifacts?name=retrieval-benchmark&per_page=100" |
+            jq -sr --arg branch "$GITHUB_REF_NAME" --argjson current "$GITHUB_RUN_ID" '
+              [.[].artifacts[] | select(.expired == false and .workflow_run.head_branch == $branch)
+               | .workflow_run.id | select(. < $current)] | sort | reverse[]')"
+          for run in $runs; do
+            conclusion="$(gh api "repos/${GH_REPO}/actions/runs/$run" \
+              --jq 'select(.path == ".github/workflows/build-embeddings.yml") | .conclusion')" || continue
+            [[ "$conclusion" == success ]] || continue
             destination="${RUNNER_TEMP}/retrieval-previous/$run"
             if gh run download "$run" --name retrieval-benchmark --dir "$destination" && \
               jq -e '.status == "complete"' "$destination/benchmark.json" >/dev/null; then
               cp "$destination/benchmark.json" "${RUNNER_TEMP}/retrieval-baseline/benchmark.json"
               echo "Previous benchmark: https://github.com/${GH_REPO}/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+              break
             fi
-          fi
+          done
 
       - name: Run full retrieval benchmark offline
         timeout-minutes: 30
