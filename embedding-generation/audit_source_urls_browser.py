@@ -121,7 +121,8 @@ async def run(urls, output, budget_seconds):
     deadline = time.monotonic() + budget_seconds
     pending = iter(urls)
     async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(headless=True)
+        # Match the workflow's --no-shell Chromium installation.
+        browser = await playwright.chromium.launch(headless=True, channel="chromium")
         try:
             context = await browser.new_context()
             with output.open("w", encoding="utf-8") as handle:
