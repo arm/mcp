@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -33,7 +33,7 @@ def result(url=URL, status="reachable", code=200, **extra):
 
 
 @pytest.mark.parametrize(
-    "codes,header,status",
+    "responses,header,status",
     [
         ([404, 404], "", "missing"),
         ([410, 410], "", "missing"),
@@ -42,7 +42,7 @@ def result(url=URL, status="reachable", code=200, **extra):
         ([503, 200], "", "redirected"),
         ([503, 503], "", "temporary_unavailable"),
         ([503, 404], "", "uncertain"),
-        ([404, 0], "", "uncertain"),
+        ([404, URLError("offline")], "", "uncertain"),
         ([404, 403], "", "blocked"),
         ([401], "", "blocked"),
         ([403], "", "blocked"),
@@ -50,8 +50,8 @@ def result(url=URL, status="reachable", code=200, **extra):
         ([500, 500], "", "uncertain"),
         ([502, 200], "", "redirected"),
         ([504, 200], "", "redirected"),
-        ([0, 0], "", "uncertain"),
-        ([-1, 200], "", "redirected"),
+        ([URLError("offline"), URLError("offline")], "", "uncertain"),
+        ([TimeoutError("timed out"), 200], "", "redirected"),
         ([200], "", "redirected"),
         ([503, 503], "3", "temporary_unavailable"),
         ([503, 503], "bad", "temporary_unavailable"),
@@ -59,17 +59,15 @@ def result(url=URL, status="reachable", code=200, **extra):
         ([503], "Thu, 01 Jan 2099 00:00:00 GMT", "temporary_unavailable"),
     ],
 )
-def test_http_outcomes_and_retry_after(monkeypatch, codes, header, status):
-    remaining, sleeps = iter(codes), []
+def test_http_outcomes_and_retry_after(monkeypatch, responses, header, status):
+    remaining, sleeps = iter(responses), []
 
     @contextmanager
     def open_url(request, timeout):
         assert request.get_method() == "GET"
         code = next(remaining)
-        if code == -1:
-            raise TimeoutError("timed out")
-        if not code:
-            raise URLError("offline")
+        if isinstance(code, Exception):
+            raise code
         if code >= 400:
             raise HTTPError(URL, code, "error", {"Retry-After": header}, None)
         yield SimpleNamespace(status=code, geturl=lambda: URL + "-new")
@@ -83,12 +81,9 @@ def test_http_outcomes_and_retry_after(monkeypatch, codes, header, status):
     if header:
         expected = {"3": [1, 3], "bad": [1, 2]}.get(header, [1])
         assert sleeps == expected and checked["detail"].startswith(audit.RETRY_DEFERRED)
-        monkeypatch.setattr(
-            audit.subprocess,
-            "Popen",
-            lambda *a, **k: pytest.fail("Retry-After bypassed"),
-        )
-        audit.verify_in_browser([checked], budget_seconds=10)
+        with patch.object(subprocess, "Popen") as launch:
+            audit.verify_in_browser([checked], budget_seconds=10)
+            launch.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -209,14 +204,12 @@ def check(url, deadline):
 audit.check_url = check
 audit.run_audit(sys.argv[1], sys.argv[2], budget_seconds=0.5)
 """
-    completed = subprocess.run(
+    subprocess.run(
         [sys.executable, "-c", script, str(source), str(report), mode],
         cwd=Path(audit.__file__).parent,
-        capture_output=True,
-        text=True,
+        check=True,
         timeout=10,
     )
-    assert completed.returncode == 0, completed.stderr
     rows = list(csv.DictReader(report.open()))
     assert [row["url"] for row in rows] == urls and rows[0]["action"] == "keep"
     reason = "RuntimeError" if mode == "failure" else "budget"
@@ -254,17 +247,20 @@ def test_rendered_document_validation(title, body, final_url, expected):
 @pytest.fixture
 def page_context(monkeypatch):
     callbacks = {}
-    body, password = (
-        SimpleNamespace(inner_text=AsyncMock(return_value=BODY)),
-        SimpleNamespace(count=AsyncMock(return_value=0)),
-    )
+    locators = {
+        "body": SimpleNamespace(inner_text=AsyncMock(return_value=BODY)),
+        'input[type="password"]:visible': SimpleNamespace(
+            count=AsyncMock(return_value=0)
+        ),
+    }
     page = SimpleNamespace(
         main_frame=object(),
         url=URL,
-        on=lambda name, callback: callbacks.update({name: callback}),
+        initial_status=200,
+        on=callbacks.__setitem__,
         title=AsyncMock(return_value=GUIDE),
         close=AsyncMock(),
-        locator=lambda selector: body if selector == "body" else password,
+        locator=locators.__getitem__,
     )
 
     def navigate(status):
@@ -273,19 +269,16 @@ def page_context(monkeypatch):
                 request=SimpleNamespace(is_navigation_request=lambda: True),
                 frame=page.main_frame,
                 status=status,
-                url=URL,
             )
         )
 
-    async def goto(*args, **kwargs):
-        navigate(200)
-
-    page.navigate, page.goto = navigate, goto
+    page.navigate = navigate
+    page.goto = AsyncMock(side_effect=lambda *a, **kw: navigate(page.initial_status))
     context = SimpleNamespace(new_page=AsyncMock(return_value=page))
     monkeypatch.setitem(
         sys.modules, "playwright.async_api", SimpleNamespace(Error=RuntimeError)
     )
-    return context, page, body, password
+    return context, page
 
 
 @pytest.mark.parametrize(
@@ -305,19 +298,16 @@ def page_context(monkeypatch):
 def test_browser_challenges_require_usable_success(
     page_context, monkeypatch, initial, later, title, expected
 ):
-    context, page, _, _ = page_context
+    context, page = page_context
+    page.initial_status = initial
     page.title.return_value = title
     clock = [0.0]
-
-    async def goto(*args, **kwargs):
-        page.navigate(initial)
 
     async def advance(seconds):
         clock[0] += seconds
         if later is not None:
             page.navigate(later)
 
-    page.goto = goto
     monkeypatch.setattr(browser, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(
         browser, "asyncio", SimpleNamespace(sleep=advance, timeout=asyncio.timeout)
@@ -328,32 +318,23 @@ def test_browser_challenges_require_usable_success(
 
 
 @pytest.mark.parametrize(
-    "stage", ["new_page", "goto", "title", "body", "password", "close"]
+    "method", ["new_page", "goto", "title", "inner_text", "count", "close"]
 )
-def test_browser_deadline_allows_the_next_page(page_context, stage):
-    context, page, body, password = page_context
-    target, attribute = {
-        "new_page": (context, "new_page"),
-        "goto": (page, "goto"),
-        "title": (page, "title"),
-        "body": (body, "inner_text"),
-        "password": (password, "count"),
-        "close": (page, "close"),
-    }[stage]
-    original = getattr(target, attribute)
+def test_browser_deadline_allows_the_next_page(page_context, method):
+    context, page = page_context
+    owner = {
+        "new_page": context,
+        "inner_text": page.locator("body"),
+        "count": page.locator('input[type="password"]:visible'),
+    }.get(method, page)
 
     async def stall(*args, **kwargs):
         await asyncio.Event().wait()
 
     async def scenario():
-        setattr(target, attribute, stall)
-        assert (
-            await asyncio.wait_for(
-                browser.verify_page(context, URL, time.monotonic() + 0.05), timeout=0.5
-            )
-            is None
-        )
-        setattr(target, attribute, original)
+        with patch.object(owner, method, stall):
+            pending = browser.verify_page(context, URL, time.monotonic() + 0.05)
+            assert await asyncio.wait_for(pending, timeout=0.5) is None
         checked = await browser.verify_page(context, URL, time.monotonic() + 1)
         assert checked and checked["http_status"] == 200
 
@@ -364,7 +345,7 @@ def test_browser_deadline_allows_the_next_page(page_context, stage):
 def test_expired_or_late_browser_results_are_rejected(
     page_context, monkeypatch, deadline
 ):
-    context, page, _, _ = page_context
+    context, page = page_context
     clock = [0.0]
 
     async def late_title():

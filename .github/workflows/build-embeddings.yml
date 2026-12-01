@@ -726,11 +726,18 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: '0.13.4'
+          enable-cache: false
+
       - name: Install audit verifiers
         timeout-minutes: 5
+        working-directory: embedding-generation
         run: |
-          python -m pip install --require-hashes --only-binary=:all: -r embedding-generation/requirements-source-url-audit.txt
-          python -m playwright install --with-deps --no-shell chromium
+          uv sync --locked --only-group audit --no-build
+          .venv/bin/python -m playwright install --with-deps --no-shell chromium
 
       - name: Download previous report
         timeout-minutes: 5
@@ -760,13 +767,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          previous_args=()
+          audit_args=(--browser-fallback)
           if [[ -f previous/source-url-audit.csv ]]; then
-            previous_args=(--previous-report previous/source-url-audit.csv)
+            audit_args+=(--previous-report previous/source-url-audit.csv)
           fi
-          python embedding-generation/audit_source_urls.py \
+          embedding-generation/.venv/bin/python embedding-generation/audit_source_urls.py \
             embedding-generation/vector-db-sources.csv \
-            --output reports/source-url-audit.csv --browser-fallback "${previous_args[@]}" \
+            --output reports/source-url-audit.csv "${audit_args[@]}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
           git diff --exit-code -- embedding-generation/vector-db-sources.csv
 

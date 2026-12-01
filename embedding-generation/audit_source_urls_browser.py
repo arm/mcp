@@ -18,17 +18,14 @@ from urllib.parse import urlsplit
 def usable_page(url, final_url, title, body):
     """Reject error/login pages and known Arm application shells."""
     target = urlsplit(final_url)
-    if (
-        target.scheme not in {"http", "https"}
-        or not title.strip()
-        or len(body.strip()) < 100
-    ):
+    title = title.strip()
+    if target.scheme not in {"http", "https"} or not title or len(body.strip()) < 100:
         return False
     if re.search(r"/(login|signin|sign-in|oauth|authorize)(/|$)", target.path, re.I):
         return False
     if re.search(
         r"^(access denied|forbidden|just a moment|sign in|log in|login|404|403|503|service unavailable|page not found|verify you are human)\b",
-        title.strip(),
+        title,
         re.I,
     ):
         return False
@@ -42,7 +39,7 @@ def usable_page(url, final_url, title, body):
         if source.hostname == "developer.arm.com" and source.path.startswith(
             "/documentation/"
         ):
-            if title.strip().lower() in {
+            if title.lower() in {
                 "documentation",
                 "documentation – arm developer",
                 "documentation — arm developer",
@@ -59,44 +56,40 @@ async def verify_page(context, url, deadline):
     if expires <= time.monotonic():
         return None
     page, result = None, None
-    navigation = {}
+    status = 0
 
     def record_response(response):
+        nonlocal status
         if (
             response.request.is_navigation_request()
             and response.frame == page.main_frame
         ):
-            navigation.update(http_status=response.status, final_url=response.url)
+            status = response.status
 
     try:
         # The timeout covers setup and every browser call, not only navigation.
         async with asyncio.timeout(max(0, expires - time.monotonic())):
             page = await context.new_page()
             page.on("response", record_response)
-            remaining = max(1, (expires - time.monotonic()) * 1000)
-            await page.goto(url, wait_until="domcontentloaded", timeout=remaining)
+            await page.goto(url, wait_until="domcontentloaded")
             while time.monotonic() < expires:
-                code = navigation.get("http_status", 0)
-                if code in {404, 410}:
-                    result = dict(url=url, final_url=page.url, http_status=code)
+                if status in {404, 410}:
+                    result = dict(url=url, final_url=page.url, http_status=status)
                     break
                 # JavaScript challenges can navigate from 403/503 to a usable page.
-                if code >= 400 and code not in {403, 503}:
+                if status >= 400 and status not in {403, 503}:
                     break
                 try:
                     title = await page.title()
-                    body = await page.locator("body").inner_text(
-                        timeout=max(1, (expires - time.monotonic()) * 1000)
-                    )
+                    body = await page.locator("body").inner_text()
                     login = await page.locator('input[type="password"]:visible').count()
-                    code = navigation.get("http_status", 0)
                     if (
-                        200 <= code < 300
+                        200 <= status < 300
                         and not login
                         and usable_page(url, page.url, title, body)
                     ):
                         result = dict(
-                            url=url, final_url=page.url, http_status=code, title=title
+                            url=url, final_url=page.url, http_status=status, title=title
                         )
                         break
                 except Error:
@@ -123,16 +116,15 @@ async def run(urls, output, budget_seconds):
     async with async_playwright() as playwright:
         # Match the workflow's --no-shell Chromium installation.
         browser = await playwright.chromium.launch(headless=True, channel="chromium")
-        try:
+        async with browser:
             context = await browser.new_context()
             with output.open("w", encoding="utf-8") as handle:
                 completed = 0
 
                 async def worker():
                     nonlocal completed
-                    while time.monotonic() < deadline:
-                        url = next(pending, None)
-                        if url is None:
+                    for url in pending:
+                        if time.monotonic() >= deadline:
                             return
                         await asyncio.sleep(1)
                         if time.monotonic() >= deadline:
@@ -149,8 +141,6 @@ async def run(urls, output, budget_seconds):
                             )
 
                 await asyncio.gather(*(worker() for _ in range(min(4, len(urls)))))
-        finally:
-            await browser.close()
 
 
 if __name__ == "__main__":
@@ -159,10 +149,5 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--budget-seconds", type=float, required=True)
     args = parser.parse_args()
-    asyncio.run(
-        run(
-            json.loads(args.input.read_text()),
-            args.output,
-            args.budget_seconds,
-        )
-    )
+    urls = json.loads(args.input.read_text())
+    asyncio.run(run(urls, args.output, args.budget_seconds))

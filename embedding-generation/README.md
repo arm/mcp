@@ -160,42 +160,17 @@ Regenerate chunks and vector artifacts to publish changes to this parsing code.
 
 ## Weekly source URL report
 
-**Build Offline Embedding Pipeline** audits source and transcript URLs every Sunday
-and on manual runs. It includes Learning Path public links and excludes Dashboard
-URLs, whose records are managed during embedding acquisition. The audit reports
-findings without editing sources or gating embedding publication.
+Every Sunday, the embedding workflow checks source and transcript links in
+[`vector-db-sources.csv`](vector-db-sources.csv), including Learning Paths.
+Embedding acquisition manages Dashboard URLs separately.
 
-| Observation | Report action |
-| --- | --- |
-| Working HTTP page, or usable page verified in Chromium | `keep` |
-| Two HTTP 404/410 responses in one check | `watch` |
-| Still missing in reports at least seven UTC calendar dates apart | `review_removal` |
-| Blocked access or unresolved HTTP 503 | `retry` |
-| Other errors, unfinished checks, or a browser-observed 404/410 | `investigate` |
+- `watch` means the URL returned HTTP 404 or 410 twice in one run.
+- `review_removal` means the URL is still missing at least seven UTC calendar days later.
+  Review the link before editing the CSV manually. Published Learning Paths can be rediscovered.
+- Blocked requests, unresolved 503s, and timeouts go to `retry` or `investigate`.
 
-UTC dates make weekly comparisons independent of cron start-time jitter. Recovery,
-blocked access or uncertainty resets missing history. Reports last **14 days**;
-a missing artifact, invalid history or observation gap over 14 days starts fresh,
-so a skipped week may restart the observation period. The summary prioritizes up
-to 20 follow-ups; the CSV contains every in-scope result.
-
-HTTP checks retry network failures and common 5xx responses once. Optional Chromium
-fallback checks 403/503 responses within a 25-second page limit. All checks share a
-45-minute budget inside the 60-minute job; completed results survive stalled checks.
-Removal is manual and requires an embedding rebuild/promotion. Published Learning
-Paths can be rediscovered after deleting their CSV row.
-
-To check a branch, run this workflow with `audit_only=true` and `dry_run=true`, then
-download `source-url-audit` from the run's artifacts. For local Python 3.13+ use:
-
-```sh
-python -m pip install --require-hashes --only-binary=:all: -r embedding-generation/requirements-source-url-audit.txt
-python -m playwright install --no-shell chromium
-python embedding-generation/audit_source_urls.py embedding-generation/vector-db-sources.csv --output report.csv --browser-fallback
-```
-
-Add `--previous-report previous.csv` to compare reports. Omit `--browser-fallback`
-for standard-library-only HTTP checks. Browser fallback requires Linux or macOS.
+See the workflow summary for follow-ups. Download the `source-url-audit` artifact
+for the full report, available for 14 days.
 
 ## Discover developer.arm.com Sources
 
