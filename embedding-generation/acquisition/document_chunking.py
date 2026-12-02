@@ -194,8 +194,10 @@ def prepare_intrinsic_chunk(chunk: dict) -> dict:
         **({"platform": platforms} if platforms else {}),
         **normalized.get("filter_metadata", {}),
     }
+    context = normalized.get("document_context", {})
     normalized["document_context"] = {
-        "format": 1, "url": normalized["url"], "chunk_index": 0, "chunk_count": 1,
+        "format": 1, "url": normalized["url"],
+        "chunk_index": context.get("chunk_index", 0), "chunk_count": context.get("chunk_count", 1),
     }
     normalized.pop("embedding_texts", None)
     record = {**normalized, "original_text": normalized["content"]}

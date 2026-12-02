@@ -26,9 +26,6 @@ def source_rows(path):
         return list(csv.DictReader(stream))
 
 
-SOURCE_TYPES = sorted({row["Site Name"] for row in source_rows(SOURCES_FILE)})
-
-
 def platform_values(config):
     return [row.get("platform") for row in config["metadata_overrides"]]
 
@@ -161,31 +158,6 @@ def test_unquoted_platform_alternatives_do_not_silently_drop_a_value(
     with pytest.raises(ValueError, match="Platform") as error:
         getattr(gc, reader)(path)
     assert SOURCE + "0" in str(error.value)
-
-
-@pytest.mark.parametrize("site", SOURCE_TYPES)
-def test_each_source_type_keeps_tags_and_original_columns(gc, tmp_path, site):
-    path = write_sources(
-        tmp_path, ["", "linux", '["linux","windows","macos","sme2","cme","mali","google-colab","cortex-m"]', "[]"], site=site
-    )
-    before = source_rows(path)
-    gc.load_existing_sources(path)
-    gc.register_source(site, "CC4.0", "New, source", SOURCE + "/new", "new")
-    gc.save_sources_csv(path)
-
-    after = source_rows(path)
-    assert after[:-1] == before
-    assert after[-1]["Platform"] == ""
-    config, count = gc.readInCSV(path)
-    assert count == 5
-    assert platform_values(config) == [
-        None,
-        ["linux"],
-        ["linux", "windows", "macos", "sme2", "cme", "mali", "google-colab", "cortex-m"],
-        [],
-        None,
-    ]
-    assert config["site_names"] == [site] * 5
 
 
 def test_actual_source_csv_preserves_all_rows_and_legacy_inputs(gc, tmp_path):

@@ -24,16 +24,17 @@ import sys
 
 import pytest
 
-# Add parent directory to path for imports
+# Make acquisition modules and vector-generation utilities importable in tests.
 _PARENT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _PARENT_DIR not in sys.path:
-    sys.path.insert(0, _PARENT_DIR)
+_ACQUISITION_DIR = os.path.join(_PARENT_DIR, "acquisition")
+sys.path.insert(0, _PARENT_DIR)
+sys.path.insert(0, _ACQUISITION_DIR)
 
 
 def _load_generate_chunks():
     """Load generate-chunks.py module (hyphen in filename requires importlib)."""
     spec = importlib.util.spec_from_file_location(
-        "generate_chunks", os.path.join(_PARENT_DIR, "generate-chunks.py")
+        "generate_chunks", os.path.join(_ACQUISITION_DIR, "generate-chunks.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

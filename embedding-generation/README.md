@@ -33,8 +33,8 @@ GitHub Actions rebuilds this image and opens or updates
 supports manual runs on `main` with `dry_run=false` to publish and propose a pin
 update. Branch runs build and scan only.
 
-`Dockerfile.acquire` copies `generate-chunks.py` and its local modules from the
-workflow checkout and uses this toolchain for network-enabled discovery and
+`Dockerfile.acquire` copies the `acquisition/` directory from the workflow
+checkout and uses this toolchain for network-enabled discovery and
 content acquisition, then publishes only the acquired chunk snapshot from a
 scratch stage. `Dockerfile.vectorstore` copies
 `local_vectorstore_creation.py` from the same checkout and uses the same toolchain
@@ -44,9 +44,10 @@ used to generate the index, keeping the model, metadata, and index together as
 one immutable artifact. It is published privately as
 `ghcr.io/arm/mcp-embedding-vectorstore`.
 
-Generation-script changes take effect on the next embedding pipeline run without
-a toolchain rebuild or pin update. Changes to Python, dependencies, or the model
-still require rebuilding the toolchain and merging its pin update before running
+Adding or changing scripts inside `acquisition/` takes effect on the next embedding
+pipeline run without editing Docker copy lists or rebuilding the toolchain.
+Changes to Python, dependencies, or the model still require rebuilding the
+toolchain and merging its pin update before running
 the pipeline. Generation code is identified by the workflow source commit; the
 environment is identified by the pinned toolchain digest.
 
@@ -86,11 +87,23 @@ corresponding release action; it opens a separate reviewed version PR.
 
 ## Intrinsic Catalog Snapshot
 
-Builds reuse the snapshot pinned by `intrinsic_chunks_image` in `pipeline-inputs.lock.json`.
-To refresh it, prepare new and updated catalog records with `prepare_intrinsic_chunk`,
-preserve their existing IDs and URLs, and publish the full snapshot at
-`/embedding-data/intrinsic_chunks/` in a new image.
-Update the pin to its published digest; builds use the previous snapshot until then.
+1. Run **Refresh Intrinsic Snapshot** in GitHub Actions on `main`. Keep `dry_run`
+   enabled to validate, or disable it to publish a private snapshot image.
+2. Copy the full image reference (`ghcr.io/arm/mcp-intrinsic-chunks@sha256:...`)
+   from the run summary into `intrinsic_chunks_image` in `pipeline-inputs.lock.json`.
+   Review and merge that pin update in a separate PR.
+3. The Sunday embedding pipeline uses the new pin. Review and merge its generated
+   release PR to release the updated embeddings.
+
+The workflow downloads Arm's latest catalog and operations, validates them, and
+packages the prepared YAML records with a manifest. It preserves existing
+filenames, IDs and URLs, and keeps overloads as separate records. Invalid data or
+missing existing records stop publication. Descriptions use catalog requirements
+instead of the old generic `-march` recommendations.
+
+Acquisition uses the preparation code from the checkout, so this change does not
+need a generator-image update. The normal dependency-image freshness checks
+still apply.
 
 ## Add Documents
 
@@ -169,7 +182,7 @@ learning,arm,"[""linux"",""windows""]"
 ```
 
 See the [tag definitions](../arm_kb_search/README.md#filters) for category meanings.
-Allowed values are defined in `source_metadata.py`.
+Allowed values are defined in `acquisition/source_metadata.py`.
 
 #### Platform values
 
@@ -210,7 +223,7 @@ pip install playwright && playwright install chromium
 python discover-developer-arm-com-sources.py vector-db-sources.csv
 ```
 
-Review the printed `[NEW SOURCE]` lines and commit the updated CSV. Propose benchmark coverage in a separate reviewed dataset change, following the [review process](../CONTRIBUTING.md#adding-questions-and-accepted-urls). Keep the checked-in evaluation suites fixed during retrieval improvements. The production build chunks the new rows automatically — `generate-chunks.py` already handles developer.arm.com documentation and community blog URLs found in the CSV.
+Review the printed `[NEW SOURCE]` lines and commit the updated CSV. Propose benchmark coverage in a separate reviewed dataset change, following the [review process](../CONTRIBUTING.md#adding-questions-and-accepted-urls). Keep the checked-in evaluation suites fixed during retrieval improvements. The production build chunks the new rows automatically — `acquisition/generate-chunks.py` already handles developer.arm.com documentation and community blog URLs found in the CSV.
 
 ### Transcript-backed sources
 
@@ -219,7 +232,7 @@ at their primary `URL`. For these, populate the optional `Transcript Source URL`
 column with a link to a plain-text, markdown, PowerPoint (`.pptx`), or Jupyter
 notebook transcript (such as a GitHub `.../blob/...` file). When
 `Transcript Source URL` is set,
-`generate-chunks.py` fetches and chunks the transcript instead of the primary
+`acquisition/generate-chunks.py` fetches and chunks the transcript instead of the primary
 `URL`, but keeps the primary `URL` as the user-facing link returned by retrieval:
 
 ```csv
@@ -338,7 +351,7 @@ uv run --locked pytest
 
 ## Arm AGI CPU product brief ingestion
 
-`agi_product_brief.py` handles the public Arm AGI CPU product brief PDF. It
+`acquisition/agi_product_brief.py` handles the public Arm AGI CPU product brief PDF. It
 extracts the specification table using PDF layout information and emits a
 self-contained chunk per CPU variant/SKU. Specification values come from the
 downloaded PDF, including multiline cells; they are not maintained in code.
@@ -357,7 +370,7 @@ document URL. Regenerate chunks and vector artifacts to publish these changes.
 
 ## Ecosystem Dashboard ingestion
 
-`ecosystem_dashboard.py` resolves the dashboard repository's `main` branch once
+`acquisition/ecosystem_dashboard.py` resolves the dashboard repository's `main` branch once
 per run and downloads a commit-pinned archive. Discovery and chunk generation
 share this snapshot. Set `ECOSYSTEM_DASHBOARD_REVISION` to a full 40-character
 commit SHA to reproduce a run. Every chunk's `resolved_url` records the exact

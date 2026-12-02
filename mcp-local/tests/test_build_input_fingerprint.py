@@ -92,7 +92,10 @@ def test_fingerprint_tracks_inputs_but_ignores_promotions_and_generation_code(
             lock["container_images"][key]["reference"] = "new promotion"
         path.write_text(json.dumps(lock))
     else:
-        (tmp_path / "embedding-generation/generate-chunks.py").write_text("new code")
+        acquisition = tmp_path / "embedding-generation/acquisition"
+        acquisition.mkdir()
+        (acquisition / "generate-chunks.py").write_text("changed generation code")
+        (acquisition / "new_adapter.py").write_text("new acquisition helper")
     assert fingerprints.fingerprint(kind, tmp_path) == original
 
     directory = "embedding-generation" if kind == "toolchain" else "mcp-local"

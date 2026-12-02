@@ -42,12 +42,8 @@ The tool description retains the hardware/performance/migration routing hints
 and exact-URL citation rule. Session instructions also carry scoped legal and
 citation guidance, but clients need not rely solely on initialization metadata.
 
-The shared `arm_kb_search` Python API also changes its public metadata contract:
-`doc_type`, `product`, and `platform` always return arrays, with `[]` for missing
-tags. `edition` is no longer accepted as a filter or returned in results. Python
-callers must handle tag arrays and remove uses of the public `edition` field.
 See the [shared API filter documentation](../arm_kb_search/README.md#filters)
-for metadata semantics and migration details.
+for metadata semantics.
 
 Lean formatting applies only to MCP responses. The shared Python API retains
 `distance` and, when configured, per-result URL tracking instructions and Arm
