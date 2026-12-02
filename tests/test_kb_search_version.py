@@ -29,7 +29,7 @@ class PackageVersionPolicyTests(unittest.TestCase):
     def test_application_changes_do_not_bump_package_version(self) -> None:
         self.assertEqual(
             validate_version_change(
-                ["mcp-local/server.py", "embedding-generation/generate-chunks.py"],
+                ["mcp-local/server.py", "embedding-generation/acquisition/generate-chunks.py"],
                 (0, 2, 0),
                 (0, 2, 0),
             ),

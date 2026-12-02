@@ -108,6 +108,9 @@ def test_overloads_keep_identity_and_context_across_refreshes(tmp_path, source):
     assert yaml.safe_load((first / "chunk_original.yaml").read_text())["uuid"] == "existing-id"
     assert {r["document_context"]["chunk_index"] for r in rows} == {0, 1}
     assert all(r["document_context"]["chunk_count"] == 2 for r in rows)
+    assert all(r["filter_metadata"] == {
+        "doc_type": ["reference"], "product": ["arm"], "platform": ["neon"],
+    } for r in rows)
     assert all(prepare_intrinsic_chunk(r) == r for r in rows)
     context = DocumentContextIndex(rows, Mock())
     assert len(context.expand([{"metadata": rows[0]}], "page")) == 2
