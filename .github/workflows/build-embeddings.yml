@@ -589,9 +589,10 @@ jobs:
           docker cp \
             "${container_id}:/embedding-data/vector-db-sources.csv" \
             "${RUNNER_TEMP}/generated-sources.csv"
-          python3 embedding-generation/validate-source-metadata.py \
+          python3 embedding-generation/acquisition/validate-source-metadata.py \
             embedding-generation/vector-db-sources.csv \
-            "${RUNNER_TEMP}/generated-sources.csv"
+            "${RUNNER_TEMP}/generated-sources.csv" \
+            --removed-tags-report "${RUNNER_TEMP}/removed-source-tags.md"
           cp "${RUNNER_TEMP}/generated-sources.csv" embedding-generation/vector-db-sources.csv
 
       - name: Update checked-in embedding pin and release version
@@ -656,12 +657,15 @@ jobs:
           CANDIDATE: ${{ env.EMBEDDINGS_REFERENCE }}
           SUMMARY_DETAILS: |
             - Proposed MCP version: `${{ steps.update.outputs.release_version }}`
-        run: >-
-          bash .github/scripts/propose-pin-pr.sh
-          mcp-local/Dockerfile
-          mcp-local/build-inputs.lock.json
-          mcp-local/server.json
-          embedding-generation/vector-db-sources.csv
+        run: |
+          set -euo pipefail
+          PR_BODY+=$'\n\n'"$(cat "${RUNNER_TEMP}/removed-source-tags.md")"
+          export PR_BODY
+          bash .github/scripts/propose-pin-pr.sh \
+            mcp-local/Dockerfile \
+            mcp-local/build-inputs.lock.json \
+            mcp-local/server.json \
+            embedding-generation/vector-db-sources.csv
 
   verify-vectorstore-provenance:
     needs: generate-and-publish-vectorstore

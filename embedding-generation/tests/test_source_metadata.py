@@ -66,30 +66,41 @@ def test_chunk_entry_point_validates_tags_before_fetch(gc, monkeypatch, override
 
 
 @pytest.mark.parametrize("site", SOURCE_TYPES)
-def test_all_filter_tags_roundtrip_without_changing_source_routing(gc, tmp_path, site):
-    path = write_source(
-        tmp_path,
-        {
-            "Doc Type": '[" Learning ","Guide","LEARNING"]',
-            "Product": '["AWS","Arm"]',
-            "Platform": '["Linux","Windows"]',
-        },
-        site=site,
-    )
-    expected = {
-        "doc_type": ["learning", "guide"],
-        "product": ["aws", "arm"],
-        "platform": ["linux", "windows"],
-    }
+@pytest.mark.parametrize("cells,values", [
+    (("", "", ""), (None, None, None)),
+    (("learning", "arm", "linux"), (["learning"], ["arm"], ["linux"])),
+    (
+        (
+            '[" Learning ","Guide","LEARNING"]',
+            '["AWS","Arm"]',
+            '["Linux","Windows","macos","sme2","cme","mali","google-colab","cortex-m"]',
+        ),
+        (
+            ["learning", "guide"],
+            ["aws", "arm"],
+            ["linux", "windows", "macos", "sme2", "cme", "mali", "google-colab", "cortex-m"],
+        ),
+    ),
+    (("[]", "[]", "[]"), ([], [], [])),
+], ids=["inherit", "single", "multiple", "clear"])
+def test_all_filter_tags_roundtrip_without_changing_source_routing(
+    gc, tmp_path, site, cells, values
+):
+    path = write_source(tmp_path, dict(zip(TAG_COLUMNS, cells)), site=site)
+    _, before = read_rows(path)
+    expected = dict(zip(("doc_type", "product", "platform"), values))
     config, count = gc.readInCSV(path)
     assert count == 1
     assert config.get("metadata_overrides") == [expected]
     assert config["site_names"] == [site]
     gc.load_existing_sources(path)
     assert not gc.register_source(site, "CC4.0", "Changed", URL, "new")
-    gc.register_source("Arm Developer", "Arm Proprietary", "New", URL + "/new", "arm")
+    assert gc.register_source("Arm Developer", "Arm Proprietary", "New, source", URL + "/new", "arm")
     gc.save_sources_csv(path)
-    assert gc.readInCSV(path)[0]["metadata_overrides"] == [
+    config, count = gc.readInCSV(path)
+    assert count == 2
+    assert config["site_names"] == [site, "Arm Developer"]
+    assert config["metadata_overrides"] == [
         expected,
         {
             "doc_type": None,
@@ -99,9 +110,10 @@ def test_all_filter_tags_roundtrip_without_changing_source_routing(gc, tmp_path,
     ]
     header, rows = read_rows(path)
     assert header == LEGACY_COLUMNS + TAG_COLUMNS
-    assert rows[0]["License Type"] == "CC4.0"
-    assert rows[0]["Transcript Source URL"] == "https://example.com/transcript"
-    assert rows[1]["Platform"] == ""
+    assert {column: rows[0][column] for column in LEGACY_COLUMNS} == {
+        column: before[0][column] for column in LEGACY_COLUMNS
+    }
+    assert all(rows[1][column] == "" for column in TAG_COLUMNS)
 
 
 @pytest.mark.parametrize(

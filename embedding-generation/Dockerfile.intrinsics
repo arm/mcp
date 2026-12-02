@@ -16,9 +16,9 @@
 
 FROM toolchain AS refresh
 WORKDIR /refresh
-COPY intrinsic_catalog.py document_chunking.py agi_product_brief.py ./
+COPY acquisition/ /refresh/acquisition/
 COPY --from=intrinsic-chunks /embedding-data/intrinsic_chunks/ /previous/
-RUN --network=default python intrinsic_catalog.py \
+RUN --network=default python acquisition/intrinsic_catalog.py \
     --existing /previous --output /snapshot/intrinsic_chunks \
     --model-path /embedding-data/embedding-model
 

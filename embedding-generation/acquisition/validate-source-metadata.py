@@ -5,7 +5,9 @@
 
 import argparse
 import csv
+import json
 import sys
+from html import escape
 from pathlib import Path
 
 from source_metadata import (
@@ -42,21 +44,50 @@ def validate(expected, actual):
     missing = expected_columns - actual_columns
     if missing:
         raise ValueError(f"Generated CSV lost metadata columns: {', '.join(sorted(missing))}")
+    removed = {}
     for url, tags in expected_sources.items():
         if url not in actual_sources:
             print(f"Removed source: {url}")
+            if tags:
+                removed[url] = tags
             continue
         if actual_sources[url] != tags:
             raise ValueError(f"Generated CSV lost a source or changed metadata for {url}")
+    return removed
+
+
+def removed_tags_report(removed):
+    if not removed:
+        return ""
+    report = (
+        f"### Removed sources with explicit tags ({len(removed)})\n\n"
+        "Review possible URL moves and carry verified tags to replacement sources.\n\n"
+    )
+    for index, (url, tags) in enumerate(removed.items()):
+        assignments = "; ".join(
+            f"`{field}={json.dumps(labels)}`"
+            for field, variants in tags.items()
+            for labels in sorted(variants)
+        )
+        line = f"- <code>{escape(url)}</code>: {assignments}\n"
+        # Leave room for the normal PR body and release notes.
+        if len((report + line).encode("utf-8")) > 12000:
+            report += f"\n{len(removed) - index} additional removed sources: see the CSV diff.\n"
+            break
+        report += line
+    return report
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("expected", type=Path)
     parser.add_argument("actual", type=Path)
+    parser.add_argument("--removed-tags-report", type=Path, help="Write a Markdown summary for the promotion PR")
     args = parser.parse_args()
     try:
-        validate(args.expected, args.actual)
+        removed = validate(args.expected, args.actual)
+        if args.removed_tags_report:
+            args.removed_tags_report.write_text(removed_tags_report(removed), encoding="utf-8")
     except (ValueError, OSError) as error:
         print(f"Source metadata validation failed: {error}", file=sys.stderr)
         return 1
