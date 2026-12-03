@@ -42,7 +42,7 @@
       "properties": {
         "kind": {"const": "git"},
         "repository": {"$ref": "#/$defs/nonEmptyString"},
-        "revision": {"$ref": "#/$defs/gitCommit"}
+        "revision": {"$ref": "#/$defs/nonEmptyString"}
       },
       "additionalProperties": false
     },

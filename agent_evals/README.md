@@ -115,9 +115,9 @@ The framework is intended to support three ways to supply an MCP server:
 
 - **Local source and build:** Snapshot a local checkout, build it, and launch
   the result.
-- **Git source and build:** Fetch a specified Git revision, build it locally,
-  and launch the result. The MEGAHIT example uses this mode to keep its MCP
-  server and bundled skills on a revision compatible with its prompt.
+- **Git source and build:** Fetch a Git commit, tag, or remote branch, build it
+  locally, and launch the result. The MEGAHIT example tracks
+  `origin/tool-removal`; each run records the resolved commit in `sources.json`.
 - **Published version:** Specify a server version and run that release
   directly, without a local build. This is planned; the runner does not yet
   resolve or pull a release from `version`.
@@ -179,9 +179,8 @@ It also lists the checks that passed. Use `--json` for the same information in a
 machine-readable form.
 
 The MEGAHIT example requires Codex CLI authentication and a working Docker
-daemon. Its MCP source is pinned to a revision before PR #259 while its
-migration prompt uses the original scan skill. To try one repetition of each
-configuration:
+daemon for the MCP build, launch, and verifier. Its MCP source includes the
+`arm-migrate-ease-scan` skill, which the updated migration prompt uses. To try one repetition of each configuration:
 
 ```sh
 arm-agent-evals run agent_evals/scenarios/megahit-arm64/scenario.json \
