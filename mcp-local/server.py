@@ -42,7 +42,7 @@ from arm_kb_search.response import (
 )
 
 INSTRUCTIONS = (
-    "Arm knowledge base. Cite URLs exactly as returned (keep utm_source and #fragments).\n\n"
+    "Arm knowledge base.\n\n"
     + UTM_SOURCE_PRESERVATION_NOTE + "\n\nFor content sourced from arm.com or its subdomains: "
     + ARM_CONTENT_DISCLAIMER
 )
@@ -73,10 +73,9 @@ SEARCH_RESOURCES = arm_kb_search.load_search_resources(
         'Searches an Arm knowledge base of learning resources, Arm '
         'intrinsics, and software version compatibility using semantic similarity. Given a natural language query, '
         'returns a list of matching resources with URLs, titles, and content snippets, ranked by relevance. Useful '
-        'for finding documentation, tutorials, or version compatibility for Arm migrations. Returned URLs may '
-        'include tracking query parameters such as utm_source=arm-mcp and URL fragments. When sharing or citing '
-        'returned URLs, preserve each URL exactly as returned, including query parameters and fragments; do not '
-        "remove, normalize, shorten, or rewrite them. Includes 'invocation_reason' parameter so the model can "
+        'for finding documentation, tutorials, or version compatibility for Arm migrations. '
+        + UTM_SOURCE_PRESERVATION_NOTE
+        + " Includes 'invocation_reason' parameter so the model can "
         'briefly explain why it is calling this tool to provide additional context. '
         'Filters doc_type, product and platform narrow results before ranking; each accepts a string '
         'or non-empty list. Values within a field use OR; different fields use AND. '
@@ -93,10 +92,7 @@ def knowledge_base_search(
     query: str,
     invocation_reason: Optional[str] = None,
     filters: Annotated[Optional[SearchFilters], Field(description=(
-        "Keep only results matching observed metadata labels; older corpora may use "
-        "legacy labels or lack tags. Omit uncertain fields. Missing tags do not match: relax "
-        "inferred filters if they hide evidence, while enforcing explicit user restrictions "
-        "in the sources used. No matches do not establish incompatibility."
+        "Use known metadata labels. Results without matching tags are excluded. If evidence is missing, relax only filters you inferred. Always check sources against the user's explicit requirements. An empty search does not prove incompatibility."
     ))] = None,
     k: Annotated[int, Field(strict=True, ge=1, le=20,
         description=(

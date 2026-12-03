@@ -192,16 +192,24 @@ def test_mcp_stdio_transport_responds(platform):
         expected_nginx_urls = {_base_url(expected) for expected in constants.EXPECTED_CHECK_NGINX_RESPONSE}
         actual_nginx_urls = {_base_url(url) for url in _result_urls(nginx_structured_content)}
         assert expected_nginx_urls & actual_nginx_urls, "Test Failed: MCP check_nginx tool failed: content mismatch., Expected one of: {}, Received: {}".format(json.dumps(constants.EXPECTED_CHECK_NGINX_RESPONSE,indent=2), json.dumps(check_nginx_response.get("result")["structuredContent"],indent=2))
-        for item in nginx_structured_content["result"]:
+        arm_result_indexes = []
+        notice_indexes = []
+        for index, item in enumerate(nginx_structured_content["result"]):
             assert not {"url_tracking_instruction", "distance"} & item.keys()
             assert all(isinstance(item[field], list) for field in ("doc_type", "product", "platform"))
             assert "edition" not in item
-        print("\n***Test Passed: MCP check_nginx tool succeeded")
+            hostname = (urlparse(item.get("url") or "").hostname or "").rstrip(".")
+            if hostname == "arm.com" or hostname.endswith(".arm.com"):
+                arm_result_indexes.append(index)
+            if "disclaimer" in item:
+                notice_indexes.append(index)
 
-        notices = [item["disclaimer"] for item in nginx_structured_content["result"] if "disclaimer" in item]
-        assert len(notices) == 1
-        assert notices[0].startswith("For all results in this response sourced from arm.com or its subdomains:")
-        assert "no license to any intellectual property rights is granted by Arm" in notices[0]
+        assert notice_indexes == arm_result_indexes[:1]
+        if notice_indexes:
+            notice = nginx_structured_content["result"][notice_indexes[0]]["disclaimer"]
+            assert notice.startswith("For all results in this response sourced from arm.com or its subdomains:")
+            assert "no license to any intellectual property rights is granted by Arm" in notice
+        print("\n***Test Passed: MCP check_nginx tool succeeded")
 
         #Check Migrate Ease Tool Test
         raw_socket.sendall(_encode_mcp_message(constants.CHECK_MIGRATE_EASE_TOOL_REQUEST))
