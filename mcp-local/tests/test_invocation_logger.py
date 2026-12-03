@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 import sys
 from pathlib import Path
 
@@ -61,22 +62,29 @@ def test_search_options_schema_validation_forwarding_and_defaults(tmp_path, monk
 
     import arm_kb_search
     from arm_kb_search import SearchFilters
+    from arm_kb_search.response import ARM_CONTENT_DISCLAIMER, UTM_SOURCE_PRESERVATION_NOTE
 
     calls = []
-    expected = [{"url": "https://example.org/guide/#section", "snippet": "Evidence",
+    expected = [{"url": "https://example.org/guide/?utm_source=arm-mcp#section",
+                 "snippet": "Document Title: Guide\nHeading Path: Install\n\n    command --flag\n",
+                 "title": "Guide", "heading": ["Install"], "extra": {"keep": True},
                  "doc_type": ["learning", "guide"], "product": ["arm"],
                  "platform": ["linux", "windows"],
                  "page_url": "https://example.org/guide/", "parent_page_url": "https://example.org/"}]
+    source = [{**expected[0], "distance": .2, "url_tracking_instruction": UTM_SOURCE_PRESERVATION_NOTE}]
+    snapshot = deepcopy(source)
     monkeypatch.setattr(arm_kb_search, "load_search_resources", lambda **kwargs: None)
     def search(query, resources, *, filters, k, scope):
         assert filters is None or isinstance(filters, SearchFilters)
         calls.append((query, {"filters": filters, "k": k, "scope": scope}))
-        return [] if filters is not None and filters.product == "missing" else expected
+        return [] if filters is not None and filters.product == "missing" else source
     monkeypatch.setattr(arm_kb_search, "search", search)
     monkeypatch.setattr(invocation_logger, "WORKSPACE_DIR", str(tmp_path))
     spec = importlib.util.spec_from_file_location("filter_options_server", Path(__file__).parents[1] / "server.py")
     server = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(server)
+    assert ARM_CONTENT_DISCLAIMER in server.mcp.instructions
+    assert UTM_SOURCE_PRESERVATION_NOTE in server.mcp.instructions
 
     async def exercise():
         async with Client(server.mcp) as client:
@@ -142,7 +150,8 @@ def test_search_options_schema_validation_forwarding_and_defaults(tmp_path, monk
             empty = await client.call_tool(tool.name, {"query": "needle", "filters": {"product": "missing"}})
             assert empty.structured_content["result"] == []
             for scope in ("chunks", "page"):
-                await client.call_tool(tool.name, {"query": "needle", "scope": scope})
+                result = await client.call_tool(tool.name, {"query": "needle", "scope": scope})
+                assert result.structured_content["result"] == expected
                 assert calls[-1] == ("needle", {"k": 5, "filters": None, "scope": scope})
             before = len(calls)
             invalid = [{"k": v} for v in (None, 0, -1, 21, 100, True, 1.5, "3")]
@@ -155,6 +164,7 @@ def test_search_options_schema_validation_forwarding_and_defaults(tmp_path, monk
                     await client.call_tool(tool.name, {"query": "needle", **options})
             assert len(calls) == before
     asyncio.run(exercise())
+    assert source == snapshot
     logged = [json.loads(x) for x in (tmp_path / "mcp-traffic.jsonl").read_text().splitlines()]
     assert len(logged) == 2 * len(calls)
     assert logged[0]["id"] == logged[1]["id"] and logged[1]["result"] == expected

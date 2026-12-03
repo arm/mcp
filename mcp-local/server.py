@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from typing import Annotated, Any, Dict, List, Literal, Optional
+
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from typing import Annotated, List, Dict, Any, Optional, Literal
 from pydantic import Field
-import arm_kb_search
-from arm_kb_search import SearchFilters
 from utils.config import (
     DEFAULT_ARCH,
     METADATA_PATH,
@@ -28,14 +27,28 @@ from utils.config import (
     USEARCH_INDEX_PATH,
 )
 from utils.docker_utils import check_docker_image_architectures
+from utils.error_handling import format_tool_error
+from utils.invocation_logger import log_invocation_reason, log_tool_result
+from utils.llvm_mca_tool import llvm_mca_analyze, mca_help
 from utils.migrate_ease_utils import run_migrate_ease_scan
 from utils.skopeo_tool import skopeo_help, skopeo_inspect
-from utils.llvm_mca_tool import mca_help, llvm_mca_analyze
-from utils.invocation_logger import log_invocation_reason, log_tool_result
-from utils.error_handling import format_tool_error
 
-# Initialize the MCP server
-mcp = FastMCP("arm-mcp")
+import arm_kb_search
+from arm_kb_search import SearchFilters
+from arm_kb_search.response import (
+    ARM_CONTENT_DISCLAIMER,
+    UTM_SOURCE_PRESERVATION_NOTE,
+    lean_results,
+)
+
+INSTRUCTIONS = (
+    "Arm knowledge base.\n\n"
+    + UTM_SOURCE_PRESERVATION_NOTE + "\n\nFor content sourced from arm.com or its subdomains: "
+    + ARM_CONTENT_DISCLAIMER
+)
+
+# Initialize the MCP server with session-wide citation and legal guidance.
+mcp = FastMCP("arm-mcp", instructions=INSTRUCTIONS)
 
 
 # Load USearch index and metadata at module load time
@@ -47,7 +60,6 @@ SEARCH_RESOURCES = arm_kb_search.load_search_resources(
     synonyms_path=NAME_SYNONYMS_PATH,
     utm_source="arm-mcp",
 )
-
 
 # error formatter now lives in utils/error_handling.py
 
@@ -61,10 +73,9 @@ SEARCH_RESOURCES = arm_kb_search.load_search_resources(
         'Searches an Arm knowledge base of learning resources, Arm '
         'intrinsics, and software version compatibility using semantic similarity. Given a natural language query, '
         'returns a list of matching resources with URLs, titles, and content snippets, ranked by relevance. Useful '
-        'for finding documentation, tutorials, or version compatibility for Arm migrations. Returned URLs may '
-        'include tracking query parameters such as utm_source=arm-mcp and URL fragments. When sharing or citing '
-        'returned URLs, preserve each URL exactly as returned, including query parameters and fragments; do not '
-        "remove, normalize, shorten, or rewrite them. Includes 'invocation_reason' parameter so the model can "
+        'for finding documentation, tutorials, or version compatibility for Arm migrations. '
+        + UTM_SOURCE_PRESERVATION_NOTE
+        + " Includes 'invocation_reason' parameter so the model can "
         'briefly explain why it is calling this tool to provide additional context. '
         'Filters doc_type, product and platform narrow results before ranking; each accepts a string '
         'or non-empty list. Values within a field use OR; different fields use AND. '
@@ -80,9 +91,15 @@ SEARCH_RESOURCES = arm_kb_search.load_search_resources(
 def knowledge_base_search(
     query: str,
     invocation_reason: Optional[str] = None,
-    filters: Optional[SearchFilters] = None,
+    filters: Annotated[Optional[SearchFilters], Field(description=(
+        "Use known metadata labels. Results without matching tags are excluded. If evidence is missing, relax only filters you inferred. Always check sources against the user's explicit requirements. An empty search does not prove incompatibility."
+    ))] = None,
     k: Annotated[int, Field(strict=True, ge=1, le=20,
-        description="Maximum ranked result entries (not tokens or pages); integer from 1 to 20, default 5 when omitted.")] = 5,
+        description=(
+            "Maximum ranked result entries (not tokens or pages); integer from 1 to 20, default 5 when omitted. "
+            "For a targeted follow-up, consider k=2-4; increase only when needed evidence is missing. "
+            "Increasing k cannot recover results excluded by filters."
+        ))] = 5,
     scope: Annotated[Literal["chunks", "page"], Field(description=(
         "chunks (default): ranked matching chunks. page: all stored chunks from every matched "
         "document. Shared documents are returned once, in stored order. k and filters "
@@ -115,6 +132,7 @@ def knowledge_base_search(
         results = arm_kb_search.search(
             query, SEARCH_RESOURCES, filters=filters, k=k, scope=scope
         )
+        results = lean_results(results)
         log_tool_result(entry_id, "knowledge_base_search", results)
         return results
     except Exception as e:

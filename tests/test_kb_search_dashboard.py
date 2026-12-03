@@ -1,4 +1,4 @@
-"""Dashboard ranking and resource identity through deduplication and fusion."""
+"""Search response formatting, dashboard ranking, and resource identity."""
 
 import importlib
 from copy import deepcopy
@@ -6,10 +6,15 @@ from copy import deepcopy
 import pytest
 
 from arm_kb_search import resources
-from arm_kb_search.response import ARM_CONTENT_DISCLAIMER, UTM_SOURCE_PRESERVATION_NOTE
+from arm_kb_search.response import (
+    ARM_CONTENT_DISCLAIMER,
+    UTM_SOURCE_PRESERVATION_NOTE,
+    lean_results,
+)
 from arm_kb_search.search import build_bm25_index, deduplicate_urls
 
 search_module = importlib.import_module("arm_kb_search.search")
+LEAN_RESULT_URL = "https://learn.arm.com/learning-paths/servers-and-cloud-computing/demo/"
 
 
 def result(
@@ -135,7 +140,8 @@ def test_search_response_returns_usable_url_with_tracking_and_disclaimer(url_fie
     metadata = [
         {
             "chunk_uuid": "guide", "title": "Utility", "search_text": "utility",
-            "original_text": "Run utility --help.", "doc_type": "Install Guides",
+            "original_text": "Document Title: Utility\r\nHeading Path: Install\r\n\r\n    utility --help  \r\n",
+            "heading": "Install", "doc_type": "Install Guides",
             "resolved_url": "https://learn.arm.com/resolved?version=2#install",
             **url_fields,
         },
@@ -151,9 +157,17 @@ def test_search_response_returns_usable_url_with_tracking_and_disclaimer(url_fie
 
     assert len(hits) == 1
     assert hits[0]["url"] == f"https://learn.arm.com/{expected_page}?version=2&utm_source=test-client#install"
-    assert hits[0]["snippet"] == "Run utility --help."
+    assert hits[0]["snippet"] == metadata[0]["original_text"]
     assert hits[0]["disclaimer"] == ARM_CONTENT_DISCLAIMER
     assert hits[0]["url_tracking_instruction"] == UTM_SOURCE_PRESERVATION_NOTE
+
+    snapshot = deepcopy(hits)
+    expected = dict(hits[0], disclaimer=(
+        "For all results in this response sourced from arm.com or its subdomains: " + ARM_CONTENT_DISCLAIMER))
+    expected.pop("distance", None)
+    del expected["url_tracking_instruction"]
+    assert lean_results(hits) == [expected]
+    assert hits == snapshot
 
 
 def test_search_response_retains_dashboard_scope_and_defaults_for_old_metadata(
@@ -190,6 +204,30 @@ def test_search_response_retains_dashboard_scope_and_defaults_for_old_metadata(
         hits[0][name].append("caller mutation")
     assert [dashboard, legacy] == snapshot
     assert resources.search("query", state)[0]["platform"] == ["linux", "windows"]
+
+
+def test_response_notice_once_on_first_arm_result_without_mutation():
+    source = [
+        {"url": "https://github.com/arm/example", "snippet": "External"},
+        {"url": LEAN_RESULT_URL, "snippet": "Arm one", "disclaimer": ARM_CONTENT_DISCLAIMER},
+        {"url": LEAN_RESULT_URL + "step/", "snippet": "Arm two", "disclaimer": ARM_CONTENT_DISCLAIMER},
+    ]
+    before = deepcopy(source)
+    result = lean_results(source)
+    assert [r["url"] for r in result] == [r["url"] for r in source]
+    assert "disclaimer" not in result[0] and "disclaimer" not in result[2]
+    assert result[1]["disclaimer"] == (
+        "For all results in this response sourced from arm.com or its subdomains: "
+        + ARM_CONTENT_DISCLAIMER
+    )
+    assert source == before
+
+
+@pytest.mark.parametrize("source", [[], [{"url": LEAN_RESULT_URL, "snippet": "No notice requested"}],
+    [{"url": "https://github.com/arm/example", "snippet": "External"}],
+    [{"url": "https://arm.com.example.org/", "snippet": "External", "disclaimer": "not Arm"}]])
+def test_no_notice_for_empty_external_or_disclaimer_disabled_results(source):
+    assert all("disclaimer" not in r for r in lean_results(source))
 
 
 def pieces(parent_uuid, parent_chunk_uuid, texts):
