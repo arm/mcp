@@ -26,6 +26,7 @@ dependencies = [
 ]
 
 [dependency-groups]
+audit = ["playwright==1.65.2"]
 dev = [
     "pytest",
     "ruff",
