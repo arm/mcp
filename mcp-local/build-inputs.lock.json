@@ -36,14 +36,14 @@
       "workflow_run": "45432076223"
     },
     "mcp_build_inputs": {
-      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:0567d0f896bddd0458e1f871c050b16005a8691c887fecfa7f34125d3a7787df",
+      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:6bbc8be6d1966c9127853ee5f96211cb5e9255a3813afb525e56a9e110a18e0b",
       "architectures": [
         "amd64",
         "arm64"
       ],
       "manifests": {
-        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:9d683e91481d1c742106e65a524c33f77aa2452765ccbce08622f99f0326a1e0",
-        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:10788b2ea44a2717a5f41bce0541cf50aa89355c5d5cb9b7d399430b0f555f39"
+        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:04809f228313b5f449e413bf338172da957948d02f07469fe639f13a2a691130",
+        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:5863ece9d2f0441c79a39a1b02acd2c9e51a22dd6522045155801d1e71e6b61d"
       },
       "contents": [
         "/mcp-build-inputs/wheels/",
@@ -51,8 +51,8 @@
         "/mcp-build-inputs/migrate-ease.tar.gz",
         "/mcp-build-inputs/metadata/"
       ],
-      "source_revision": "a6d5afbb45a8bcbd97ae9f5230b553cd0bbd2949",
-      "workflow_run": "44418653379",
+      "source_revision": "f9287168da154eb05b62cfcbb7db1490f66e2dfa",
+      "workflow_run": "47164488420",
       "verification": "private multi-architecture GHCR OCI image-index digest"
     }
   },
