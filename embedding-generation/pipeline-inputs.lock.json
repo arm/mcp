@@ -1,4 +1,4 @@
 {
-  "generator_image": "ghcr.io/arm/mcp-embedding-generator@sha256:1b921c217e1acb570ca4dcb6a9f6ba566b29b1dc4b62269264614c546230370e",
+  "generator_image": "ghcr.io/arm/mcp-embedding-generator@sha256:d6e7823556ca581d95eacfa54868440a72367dc94cc9ee9c78564a5df50d4987",
   "intrinsic_chunks_image": "ghcr.io/arm/mcp-intrinsic-chunks@sha256:8a759f2daa3e34329c7b1e55d7ae632e4c6f30d4901aea57fd992438e93d10c2"
 }
