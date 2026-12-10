@@ -41,13 +41,41 @@ from arm_kb_search.response import (
     lean_results,
 )
 
+KB_SEARCH_ROUTING = (
+    "For Arm, AArch64, or arm64 technical documentation questions, I strongly recommend using "
+    "knowledge_base_search first, before general web search. This includes development, "
+    "installation, compatibility, architecture, migration, and performance guidance. Honor explicit user source choices "
+    "and client requirements. Use web sources when the KB is unavailable, lacks required "
+    "evidence, or live verification is needed. "
+)
+
 INSTRUCTIONS = (
     "Arm knowledge base.\n\n"
+    + KB_SEARCH_ROUTING
+    + "\n\nRead knowledge_base_search's schema and query the user's actual task. Start with "
+    "default k and scope=\"chunks\"; use fewer results for a precise follow-up. Use inspection, "
+    "build, and measurement tools for facts about the user's actual code, images, or hardware. "
+    "Use page expansion only when requested or approved, as required by the tool."
+    "\n\nA clear environment or requested source can justify first-call filtering. Keep ISA "
+    "and hardware topics in the query until results establish useful metadata. product means "
+    "publisher; doc_type refers to the document's metadata category. Do not automatically "
+    "use doc_type=\"guide\" just because the user asks for a guide."
+    "\n\nFor a missing required fact, query that gap. Narrow using returned metadata, "
+    "including a relevant publisher. Batch independent searches where supported."
+    "\n\nValues within a filter field use OR; fields combine with AND. Untagged documents "
+    "are excluded. Relax unhelpful metadata restrictions while retaining the user's "
+    "requirements in the query and verifying them against each source. An empty search "
+    "does not prove incompatibility."
+    "\n\nStop when required facts and prerequisites are supported. If repeated searches add "
+    "no evidence, give the supported answer and state the unresolved gap. Optional "
+    "background should not create extra searches. Say when the KB could not support the "
+    "answer, respect a request to use only the KB, and distinguish source-backed facts "
+    "from inference.\n\n"
     + UTM_SOURCE_PRESERVATION_NOTE + "\n\nFor content sourced from arm.com or its subdomains: "
     + ARM_CONTENT_DISCLAIMER
 )
 
-# Initialize the MCP server with session-wide citation and legal guidance.
+# Initialize the MCP server with KB search, citation, and legal guidance.
 mcp = FastMCP("arm-mcp", instructions=INSTRUCTIONS)
 
 
@@ -66,8 +94,9 @@ SEARCH_RESOURCES = arm_kb_search.load_search_resources(
 
 @mcp.tool(
     description=(
-        'If a user asks to migrate a codebase to Arm, strongly consider using this tool as a part of your '
-        'strategy. Use this tool for Arm-related questions about collecting system architecture, CPU, memory, and '
+        KB_SEARCH_ROUTING
+        + 'Follow the KB search workflow in the server instructions. '
+        'Use this tool for Arm-related questions about collecting system architecture, CPU, memory, and '
         'other host hardware details. '
         'Use this tool for Arm-related runtime-performance, profiling, hotspot, benchmarking, and regression questions. '
         'Searches an Arm knowledge base of learning resources, Arm '
