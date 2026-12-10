@@ -1,0 +1,26 @@
+{
+  "$schema": "../../scenario.schema.json",
+  "schema_version": 1,
+  "id": "executorch-xnnpack-int8",
+  "description": "Evaluate arm-executorch-cpu with real PT2E INT8 quantization, XNNPACK lowering, PTE loading, and FP32 comparison on an Arm64 host.",
+  "task": {
+    "request_file": "task-xnnpack-int8.md",
+    "inputs": [{
+      "id": "tiny-image-classifier",
+      "kind": "local",
+      "path": "fixtures/xnnpack-int8"
+    }],
+    "verifier": {"command": ["python3", "verify.py"]}
+  },
+  "run": {
+    "execution_target": "local",
+    "repetitions": 1,
+    "agent_timeout_seconds": 1200
+  },
+  "configurations": [{
+    "id": "arm-executorch-cpu-int8",
+    "agent": {"kind": "codex", "model": "gpt-6.1-sol", "reasoning_effort": "medium"},
+    "prompt": "../../../arm_mcp_definitions/skills/arm-executorch-cpu/SKILL.md"
+  }]
+}
+

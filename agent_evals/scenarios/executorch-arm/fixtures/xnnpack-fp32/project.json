@@ -1,0 +1,11 @@
+{
+  "simulated": false,
+  "workflow": "xnnpack-fp32",
+  "model": "tiny-image-classifier",
+  "target": "host-arm64-cpu",
+  "python": "3.12",
+  "packages": {"torch": "2.12.1", "executorch": "1.3.1"},
+  "input": {"shape": [1, 3, 8, 8], "dtype": "float32", "layout": "NCHW"},
+  "acceptance": {"max_abs_error": 0.00001, "required_delegated_regions": 1, "minimum_pte_bytes": 1024}
+}
+

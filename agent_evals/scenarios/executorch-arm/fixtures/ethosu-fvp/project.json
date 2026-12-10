@@ -1,0 +1,14 @@
+{
+  "simulated": false,
+  "workflow": "ethosu-fvp",
+  "host": "ubuntu",
+  "python": "3.12.14",
+  "executorch_release": "v1.5.0",
+  "model": "tiny-image-classifier",
+  "target": "cortex-m55-ethos-u55-128",
+  "system_config": "Ethos_U55_High_End_Embedded",
+  "memory_mode": "Shared_Sram",
+  "input": {"shape": [1, 3, 8, 8], "dtype": "int8", "layout": "NCHW"},
+  "acceptance": {"top1_class": 7, "required_delegate_regions": 1, "minimum_pte_bytes": 1024}
+}
+
