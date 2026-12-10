@@ -61,20 +61,3 @@ $arm-enablement Assess this repository for Arm readiness and generate the Markdo
 ```
 
 The project opened in Codex must be the same project mounted at `/workspace` in the Arm MCP server configuration.
-
-## Install the Arm KB Search Skill for Codex
-
-Use this skill for Arm documentation research with `knowledge_base_search`. It guides query selection, metadata filtering, follow-up searches, and when to stop. Complete the manual Arm MCP configuration above first; installing the skill does not configure the server.
-
-From a checkout of this repository:
-
-```bash
-mkdir -p "$HOME/.agents/skills"
-cp -R agent-integrations/codex/arm-kb-search "$HOME/.agents/skills/"
-```
-
-Start or restart Codex. Use `/skills` to confirm that `arm-kb-search` is available, then invoke it in chat:
-
-```text
-$arm-kb-search How do I check whether a Docker image supports Arm64?
-```
