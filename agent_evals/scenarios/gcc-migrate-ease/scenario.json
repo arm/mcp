@@ -1,0 +1,78 @@
+{
+  "$schema": "../../scenario.schema.json",
+  "schema_version": 1,
+  "id": "gcc-migrate-ease",
+  "description": "Compare Codex alone, Codex using arm-migrate-ease-scan, and the skill-free main-branch Arm MCP migrate_ease_scan tool on a pinned GCC checkout.",
+  "task": {
+    "request_file": "task.md",
+    "inputs": [
+      {
+        "id": "gcc-51982567c136",
+        "kind": "git",
+        "repository": "https://github.com/gcc-mirror/gcc.git",
+        "revision": "51982567c1361307d975dbc59951298d53ea0792"
+      }
+    ],
+    "verifier": {
+      "command": ["python3", "verify.py"]
+    }
+  },
+  "run": {
+    "execution_target": "local",
+    "repetitions": 3,
+    "agent_timeout_seconds": 2400,
+    "max_attempts": 2,
+    "docker_access": true
+  },
+  "configurations": [
+    {
+      "id": "codex-standalone",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "id": "codex-arm-migrate-ease-scan",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      },
+      "prompt": "../../../arm_mcp_definitions/skills/arm-migrate-ease-scan/SKILL.md"
+    },
+    {
+      "id": "codex-arm-mcp-main-tool",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      },
+      "mcp_servers": [
+        {
+          "name": "arm-mcp",
+          "source": {
+            "kind": "git",
+            "repository": "https://github.com/arm/mcp.git",
+            "revision": "764463da6e9466b6561a7bb155796b131d14bbe9"
+          },
+          "default_tools_approval_mode": "approve",
+          "build": [
+            "docker", "buildx", "build", "--load",
+            "-f", "mcp-local/Dockerfile",
+            "-t", "arm-mcp:gcc-main-tool", "."
+          ],
+          "launch": [
+            "docker", "run", "--rm", "-i", "--pull=never",
+            "--mount", "type=bind,source={workspace},target=/workspace,readonly",
+            "arm-mcp:gcc-main-tool"
+          ]
+        }
+      ],
+      "environment": {
+        "ARM_MCP_IMAGE": "arm-mcp:gcc-main-tool"
+      }
+    }
+  ]
+}

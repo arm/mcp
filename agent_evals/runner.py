@@ -41,7 +41,10 @@ def _write_json(path: Path, value: Any) -> None:
 def _kill_process_group(process: subprocess.Popen[Any]) -> None:
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # The leader may have exited and its process-group ID may already have
+        # been reused by a process owned by another user. Cleanup must not mask
+        # the completed command's real exit status.
         pass
 
 
@@ -100,9 +103,16 @@ def _prepare_source(
     source: dict[str, Any], scenario_dir: Path, destination: Path, log_dir: Path,
 ) -> dict[str, str]:
     if source["kind"] == "git":
-        _git(["clone", "--no-checkout", source["repository"], str(destination)],
-             log_dir, log_dir / f"{destination.name}-clone.log")
-        _git(["checkout", "--detach", source["revision"]],
+        # Evaluation inputs need one immutable commit, not the remote's entire
+        # history. Fetching the pinned object directly keeps very large inputs
+        # such as GCC reproducible without multi-gigabyte history transfers.
+        _git(["init", "--quiet", str(destination)],
+             log_dir, log_dir / f"{destination.name}-init.log")
+        _git(["remote", "add", "origin", source["repository"]],
+             destination, log_dir / f"{destination.name}-remote.log")
+        _git(["fetch", "--depth", "1", "--no-tags", "origin", source["revision"]],
+             destination, log_dir / f"{destination.name}-fetch.log")
+        _git(["checkout", "--detach", "FETCH_HEAD"],
              destination, log_dir / f"{destination.name}-checkout.log")
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=destination,
                                          text=True).strip()

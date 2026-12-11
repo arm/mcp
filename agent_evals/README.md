@@ -139,7 +139,10 @@ The launch command starts a local MCP process that speaks over stdin and
 stdout. A configuration can name more than one MCP server. The current Codex
 adapter uses a temporary Codex home so the trial gets its configured servers
 and their bundled skills while retaining the developer's model provider and
-CLI login.
+CLI login. A launch argument may contain `{workspace}`, the adapter replaces
+it with the absolute path to that trial's workspace. This is useful for a
+read-only Docker bind mount such as
+`type=bind,source={workspace},target=/workspace,readonly`.
 
 ### Run settings
 

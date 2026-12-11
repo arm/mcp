@@ -329,7 +329,8 @@ def run_codex(
                      "-c", "sandbox_workspace_write.network_access=true"])
     docker_mcp_launches: list[tuple[str, str]] = []
     for server, source_dir in servers:
-        launch = list(server["launch"])
+        launch = [argument.replace("{workspace}", str(workspace.resolve()))
+                  for argument in server["launch"]]
         if Path(launch[0]).name == "docker" and launch[1:2] == ["run"]:
             label = f"arm-agent-evals.mcp={uuid.uuid4().hex}"
             launch[2:2] = ["--label", label]

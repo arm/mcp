@@ -58,7 +58,11 @@ class AdapterHardeningTests(unittest.TestCase):
                 encoding="utf-8",
             )
             fake_codex.chmod(0o755)
-            server = {"name": "arm", "launch": ["docker", "run", "--rm", "-i", "test-image"]}
+            server = {"name": "arm", "launch": [
+                "docker", "run", "--rm", "-i",
+                "--mount", "type=bind,source={workspace},target=/workspace,readonly",
+                "test-image",
+            ]}
 
             for hangs, cleanup_fails in ((False, False), (True, False), (False, True)):
                 with self.subTest(hangs=hangs, cleanup_fails=cleanup_fails):
@@ -89,6 +93,10 @@ class AdapterHardeningTests(unittest.TestCase):
                     launch = json.loads((trial / "mcp-args.json").read_text(encoding="utf-8"))
                     self.assertEqual(launch[:3], ["run", "--label", launch[2]])
                     self.assertTrue(launch[2].startswith("arm-agent-evals.mcp="))
+                    self.assertIn(
+                        f"type=bind,source={workspace.resolve()},target=/workspace,readonly",
+                        launch,
+                    )
                     self.assertEqual(docker_calls[0][1:],
                                      ["ps", "--all", "--quiet", "--filter", f"label={launch[2]}"])
                     if cleanup_fails:
@@ -99,7 +107,8 @@ class AdapterHardeningTests(unittest.TestCase):
                         self.assertEqual(docker_calls[1],
                                          ["docker", "rm", "--force", "--volumes",
                                           "owned-container"])
-                    self.assertEqual(server["launch"], ["docker", "run", "--rm", "-i", "test-image"])
+                    self.assertEqual(server["launch"][5],
+                                     "type=bind,source={workspace},target=/workspace,readonly")
 
     def test_normal_codex_exit_stops_background_child(self):
         with tempfile.TemporaryDirectory() as temporary:

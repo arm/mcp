@@ -1,0 +1,76 @@
+{
+  "$schema": "../../scenario.schema.json",
+  "schema_version": 1,
+  "id": "container-inspect",
+  "description": "Compare Codex alone, the skill-free Arm MCP main-branch Skopeo tool, and arm-container-inspect for authoritative registry evidence about Arm64 support.",
+  "task": {
+    "request_file": "task.md",
+    "inputs": [
+      {
+        "id": "container-workload",
+        "kind": "local",
+        "path": "fixtures/container-workload"
+      }
+    ],
+    "verifier": {
+      "command": ["python3", "verify.py"]
+    }
+  },
+  "run": {
+    "execution_target": "local",
+    "repetitions": 3,
+    "agent_timeout_seconds": 1800,
+    "max_attempts": 2,
+    "docker_access": true
+  },
+  "configurations": [
+    {
+      "id": "codex-standalone",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "id": "codex-arm-mcp-main-skopeo-tool",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      },
+      "mcp_servers": [
+        {
+          "name": "arm-mcp",
+          "source": {
+            "kind": "git",
+            "repository": "https://github.com/arm/mcp.git",
+            "revision": "764463da6e9466b6561a7bb155796b131d14bbe9"
+          },
+          "default_tools_approval_mode": "approve",
+          "build": [
+            "docker", "buildx", "build", "--load",
+            "-f", "mcp-local/Dockerfile",
+            "-t", "arm-mcp:container-inspect-main-skopeo-tool", "."
+          ],
+          "launch": [
+            "docker", "run", "--rm", "-i", "--pull=never",
+            "arm-mcp:container-inspect-main-skopeo-tool"
+          ]
+        }
+      ],
+      "environment": {
+        "ARM_MCP_IMAGE": "arm-mcp:container-inspect-main-skopeo-tool"
+      }
+    },
+    {
+      "id": "codex-arm-container-inspect",
+      "agent": {
+        "kind": "codex",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "medium"
+      },
+      "prompt": "../../../arm_mcp_definitions/skills/arm-container-inspect/SKILL.md"
+    }
+  ]
+}
