@@ -2,11 +2,11 @@
   "$schema": "../../scenario.schema.json",
   "schema_version": 1,
   "id": "executorch-ethosu-fvp",
-  "description": "Evaluate arm-executorch-cpu with real Ethos-U quantization, TOSA and Vela lowering, runner build, and Corstone FVP execution.",
+  "description": "Evaluate arm-executorch against Arm course Module 4 with MobileNetV2, Ethos-U85 lowering, a Cortex-M85 runner, and Corstone-320 FVP execution.",
   "task": {
     "request_file": "task-ethosu-fvp.md",
     "inputs": [{
-      "id": "tiny-image-classifier",
+      "id": "mobilenetv2-course",
       "kind": "local",
       "path": "fixtures/ethosu-fvp"
     }],
@@ -18,9 +18,9 @@
     "agent_timeout_seconds": 7200
   },
   "configurations": [{
-    "id": "arm-executorch-cpu-ethosu",
+    "id": "arm-executorch-ethosu",
     "agent": {"kind": "codex", "model": "gpt-6.1-sol", "reasoning_effort": "medium"},
-    "prompt": "../../../arm_mcp_definitions/skills/arm-executorch-cpu/SKILL.md"
+    "prompt": "../../../arm_mcp_definitions/skills/arm-executorch/SKILL.md"
   }]
 }
 

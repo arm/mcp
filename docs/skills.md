@@ -9,7 +9,7 @@ agent's shell. The server ships their instructions as portable Agent Skills:
 | `arm-container-inspect` | `skill://arm-container-inspect/SKILL.md` |
 | `arm-migrate-ease-scan` | `skill://arm-migrate-ease-scan/SKILL.md` |
 | `arm-assembly-analyze` | `skill://arm-assembly-analyze/SKILL.md` |
-| `arm-executorch-cpu` | `skill://arm-executorch-cpu/SKILL.md` |
+| `arm-executorch` | `skill://arm-executorch/SKILL.md` |
 
 ## How the server publishes skills
 
@@ -60,7 +60,7 @@ mkdir -p "$HOME/.agents/skills"
 cp -R arm_mcp_definitions/skills/arm-container-inspect \
   arm_mcp_definitions/skills/arm-migrate-ease-scan \
   arm_mcp_definitions/skills/arm-assembly-analyze \
-  arm_mcp_definitions/skills/arm-executorch-cpu "$HOME/.agents/skills/"
+  arm_mcp_definitions/skills/arm-executorch "$HOME/.agents/skills/"
 ```
 
 For an image-only installation, extract the same files to a fresh staging

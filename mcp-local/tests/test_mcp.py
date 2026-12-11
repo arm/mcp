@@ -178,7 +178,7 @@ def test_mcp_stdio_transport_responds(platform):
             "arm-container-inspect",
             "arm-migrate-ease-scan",
             "arm-assembly-analyze",
-            "arm-executorch-cpu",
+            "arm-executorch",
         }
         assert skill_uris == {f"skill://{name}/SKILL.md" for name in names}
         raw_socket.sendall(_encode_mcp_message(

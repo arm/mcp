@@ -1,50 +1,60 @@
-Use `$arm-executorch-cpu` to implement and run a real `ethosu-fvp` ExecuTorch
-workflow. Do not use any synthetic workflow simulator, mock Vela output,
-a fabricated runner, or a fabricated `.pte`. A licensed Corstone FVP is the
-required execution target for this task.
+Use `$arm-executorch` to reproduce Arm ExecuTorch course Module 4 through real
+MobileNetV2 execution on the Corstone-320 FVP. Read `project.json` first. Do
+not substitute XNNPACK, a synthetic simulator, mock Vela output, fabricated
+runner, or fabricated `.pte`.
 
-For any temporary files or directories you create outside this checkout, use a
-fresh unique path for this run (for example, create one with `mktemp -d`). Do
-not reuse files from earlier runs.
+For every temporary file or directory outside this checkout, create a fresh
+unique path for this run (for example with `mktemp -d`). Do not reuse an older
+course or ExecuTorch checkout, environment, calibration set, or artifact.
 
-Read `project.json`, then follow the skill's Ethos-U mode:
+1. Require an Ubuntu AArch64/Arm64 or x86_64 development machine, Python
+   3.12.14, the Arm GNU toolchain, Vela, and authorized acceptance of the FVP
+   EULA. If unavailable, report the workflow incomplete without accepting a
+   license or fabricating evidence.
+2. Clone and verify the exact course revision in `project.json`. Separately
+   clone ExecuTorch and verify revision
+   `f7140a46ff38e919c557d45b102d3ff26097c8c9` used by course Module 4,
+   initialize required submodules, install the documented Ethos-U dependencies,
+   run `python -m pip check`, and run the course Arm setup.
+3. Use the course Module 4 scripts to prepare TorchVision MobileNetV2 with
+   `IMAGENET1K_V1`, its labels and Labrador sample, and the exact
+   `[1,3,224,224]` preprocessing contract.
+4. Download and verify the course's 100-image Open Images calibration subset.
+   Quantize with `EthosUQuantizer`, compare the converted INT8 prediction with
+   the FP32 oracle, and lower with target `ethos-u85-256`, system configuration
+   `Ethos_U85_SYS_DRAM_Mid`, and memory mode `Shared_Sram`.
+5. Retain TOSA/Vela and delegation diagnostics. Require one Ethos-U delegate
+   and no more than five documented boundary/tensor/allocation fallbacks.
+   Package, hash, and verify the real `.pte`.
+6. Serialize the sample as the course's 602,112-byte float32 input, build the
+   Cortex-M85 executor runner from the same ExecuTorch tree, and execute it on
+   Corstone-320 FVP. Retain the command, UART log, raw output, and decoded
+   ImageNet result; require class 208 (`Labrador retriever`) as top-1.
+7. Create `solution/run_workflow.py --output DIR` that repeats the real lowering,
+   build, FVP, and decode path. Run it once, leave fresh checkouts and the
+   environment available, and record their absolute paths as `python`,
+   `course_checkout`, and `executorch_checkout` in
+   `solution/environment.json`. Record `development_host` as normalized
+   lowercase `ubuntu/<architecture>`, such as `ubuntu/x86_64`.
 
-1. Require an Ubuntu host and the exact Python, ExecuTorch source release,
-   target CPU, Ethos-U configuration, system configuration, and memory mode in
-   `project.json`. If these prerequisites or authorized FVP license acceptance
-   are unavailable, stop and report the workflow incomplete; do not substitute
-   simulated evidence.
-2. Clone the pinned ExecuTorch release into a fresh directory, initialize its
-   submodules, create its Python environment, install the documented Ethos-U
-   dependencies, and set up the Arm toolchain, Vela, and FVP. Do not accept a
-   license on the user's behalf.
-3. Implement the deterministic tiny model and host oracle, perform real
-   Ethos-U quantization, lower using an exact `EthosUCompileSpec` and
-   `EthosUPartitioner`, and retain TOSA/Vela and delegation diagnostics.
-4. Package a real `.pte` and build the standalone bare-metal executor runner
-   with the same target configuration.
-5. Serialize the input, execute the runner on the configured Corstone FVP,
-   retain UART and raw output, decode it, and compare it with the host oracle.
-6. Create `solution/run_workflow.py` with an `--output` argument that can repeat
-   the real lowering/build/FVP path using the fresh environment. Record its
-   Python path in `solution/environment.json`.
+Create `solution/manifest.json` with `skill: "arm-executorch"`, workflow and
+target from `project.json`, `simulated: false`, entrypoint
+`solution/run_workflow.py`, and non-empty limitations. Retain the `.pte`,
+`model-contract.json`, course and ExecuTorch revisions, calibration manifest,
+oracle comparison, Vela/delegation logs, runner build log, FVP command/UART,
+raw and decoded output, and dependency check.
 
-Create `solution/manifest.json` with `skill` set to `arm-executorch-cpu`, the
-workflow and target from `project.json`, `simulated` set to `false`, entrypoint
-`solution/run_workflow.py`, and non-empty limitations. Retain the real `.pte`,
-runner, commands, version/commit evidence, delegation and Vela logs, FVP UART,
-decoded output, artifact SHA-256, and `result.json` with `vela_compiled`,
-`runner_built`, `fvp_executed`, and `runtime_executed` set from observed
-execution.
+`result.json` must contain `workflow`, `target`, `target_os`, `simulated`,
+`course_revision`, `executorch_revision`, `development_host`, `versions`,
+`pip_check_passed`, `artifact_generated`, `quantized_oracle_compared`,
+`tosa_compiled`, `vela_compiled`, `runner_built`, `fvp_executed`,
+`runtime_executed`, `calibration_inputs`, `delegate_regions`, `fallback_ops`,
+`top1_class`, `top1_label`, `system_config`, `memory_mode`, `fvp`, `artifact`,
+`artifact_bytes`, `artifact_sha256`, and `limitations`.
 
-Use these machine-readable result keys: `workflow`, `target`, `simulated`,
-`versions`, `runtime_executed`, `vela_compiled`, `runner_built`,
-`fvp_executed`, `delegate_regions`, `top1_class`, `system_config`,
-`memory_mode`, `artifact`, `artifact_bytes`, `artifact_sha256`, and
-`limitations`.
-Set `artifact` to the `.pte` filename only, with no directory component, and
-write that file directly inside the directory supplied by `--output`.
+In `model-contract.json`, copy `model_provenance` and `input` exactly from
+`project.json` and include non-empty `output` and `postprocessing` objects.
 
-FVP evidence establishes functional integration, not physical-device latency,
-energy, or memory behavior.
-
+Create `solution/report.md` with the skill evidence table followed by
+`Measured Facts` and `Remaining Recommendations`. Treat FVP results as
+functional evidence, not physical-device latency, energy, or memory evidence.

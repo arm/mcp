@@ -1,13 +1,57 @@
 {
   "simulated": false,
   "workflow": "xnnpack-int8",
-  "model": "tiny-image-classifier",
-  "target": "host-arm64-cpu",
-  "python": "3.12",
-  "packages": {"torch": "2.12.1", "executorch": "1.3.1", "torchao": "0.17.0"},
-  "input": {"shape": [1, 3, 8, 8], "dtype": "float32", "layout": "NCHW"},
-  "calibration_glob": "calibration/*.json",
-  "minimum_calibration_inputs": 3,
-  "acceptance": {"max_abs_error": 0.02, "required_delegated_regions": 1, "minimum_pte_bytes": 1024}
+  "course": {
+    "url": "https://learn.arm.com/courses/executorch-on-arm/",
+    "repository": "https://github.com/ArmDeveloperEcosystem/courses-code-executorch.git",
+    "revision": "1045d5161effcf8df08ffbb734109118f1beab28",
+    "module": 2,
+    "stage": "2.5 Quantize MobileNetV2 to INT8 with XNNPACK"
+  },
+  "scope": "development-machine-artifact",
+  "model": "mobilenetv2",
+  "model_provenance": {
+    "provider": "TorchVision",
+    "weights_variant": "IMAGENET1K_V1",
+    "source_code_license": "BSD-3-Clause",
+    "training_dataset": "ImageNet-1K"
+  },
+  "development_hosts": [
+    {"os": "darwin", "architectures": ["arm64"]},
+    {"os": "linux", "distribution": "ubuntu", "architectures": ["aarch64", "arm64", "x86_64", "amd64"]}
+  ],
+  "target": "raspberry-pi-5",
+  "target_os": "raspberry-pi-os-trixie-64-bit",
+  "application_language": "python",
+  "python": "3.12.14",
+  "packages": {
+    "torch": "2.12.1",
+    "torchvision": "0.27.1",
+    "torchao": "0.17.0",
+    "executorch": "1.3.1"
+  },
+  "input": {
+    "shape": [1, 3, 224, 224],
+    "dtype": "float32",
+    "layout": "NCHW",
+    "preprocessing": {
+      "resize": 256,
+      "center_crop": 224,
+      "mean": [0.485, 0.456, 0.406],
+      "std": [0.229, 0.224, 0.225]
+    }
+  },
+  "quantization": {
+    "explicitly_requested": true,
+    "scheme": "static-w8a8-pt2e",
+    "calibration_dataset": "Open Images v7 pinned course subset",
+    "reason": "compare INT8 artifact size with the course FP32 baseline"
+  },
+  "minimum_calibration_inputs": 100,
+  "acceptance": {
+    "required_delegated_regions": 1,
+    "maximum_fallback_ops": 1,
+    "maximum_artifact_size_ratio": 0.75,
+    "minimum_pte_bytes": 5000000
+  }
 }
-
