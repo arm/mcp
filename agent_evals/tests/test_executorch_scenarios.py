@@ -30,7 +30,13 @@ with patch.dict(os.environ, {
 class ExecuTorchScenarioTests(unittest.TestCase):
     def test_scenarios_load_and_use_current_skill_name(self):
         self.assertIn("name: arm-executorch\n", SKILL.read_text(encoding="utf-8"))
-        for path in sorted(SCENARIOS.glob("*.json")):
+        paths = sorted(SCENARIOS.glob("scenario-*.json"))
+        self.assertEqual([path.name for path in paths], [
+            "scenario-ethosu-fvp.json",
+            "scenario-xnnpack-fp32.json",
+            "scenario-xnnpack-int8.json",
+        ])
+        for path in paths:
             with self.subTest(path=path.name):
                 scenario = load_scenario(path)
                 self.assertIn("$arm-executorch", scenario.request)
