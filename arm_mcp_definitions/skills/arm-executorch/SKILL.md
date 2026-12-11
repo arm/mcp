@@ -25,8 +25,8 @@ Establish these values before modifying code. Ask only for details that cannot b
 2. **Arm-Specific Guidance:** Use `knowledge_base_search` for Arm-specific dependency guidance.
 3. Create or verify an isolated environment and run `python -m pip check`. Record exact versions of Python, PyTorch, TorchAO/TorchVision (if used), ExecuTorch, compiler, target OS, and CPU architecture.
 4. Choose one deployment mode and read **only** its corresponding reference guide:
-   - **XNNPACK CPU (Arm Linux / Android):** Establish and validate an FP32 baseline `.pte` first; treat INT8 quantization as a measured follow-up experiment only if FP32 misses size/latency requirements (unless the user supplies a validated oracle and explicitly requests quantization). Read [references/xnnpack-workflow.md](references/xnnpack-workflow.md).
-   - **Ethos-U NPU (Cortex-M + Ethos-U):** Requires Linux build host, pinned ExecuTorch submodules, `EthosUQuantizer`, TOSA/Vela lowering, and a matching bare-metal runner. Read [references/ethosu-workflow.md](references/ethosu-workflow.md).
+    - **XNNPACK CPU (Arm Linux / Android):** Establish and validate an FP32 baseline `.pte` first; treat INT8 quantization as a measured follow-up experiment only if FP32 misses size/latency requirements (unless the user supplies a validated oracle and explicitly requests quantization). Read [references/xnnpack-workflow.md](references/xnnpack-workflow.md).
+    - **Ethos-U NPU (Cortex-M + Ethos-U):** Requires Linux build host, pinned ExecuTorch submodules, `EthosUQuantizer`, TOSA/Vela lowering, and a matching bare-metal runner. Read [references/ethosu-workflow.md](references/ethosu-workflow.md).
 
 ## 3. Execution Checklist
 
