@@ -1,6 +1,0 @@
-{
-  "tag": "docker.io/library/nginx:1.27.5",
-  "index": "docker.io/library/nginx@sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d",
-  "amd64_manifest": "docker.io/library/nginx@sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5",
-  "arm64_manifest": "docker.io/library/nginx@sha256:e6017bb25206300fa159619f19498e0d682d0b48eed71fbdb08064b29888b103"
-}
