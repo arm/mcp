@@ -50,7 +50,8 @@ run through the client shell using the client's source and report paths.
 
 The only MCP tool is `knowledge_base_search`. Load the server resources or prompts
 `arm-container-inspect`, `arm-migrate-ease-scan`, and `arm-assembly-analyze` before
-using the corresponding CLI workflow. See [client compatibility and local skill
+using those CLI workflows. Load `arm-executorch` when developing or validating
+an ExecuTorch deployment with XNNPACK on an Arm CPU or with an Arm Ethos-U NPU. See [client compatibility and local skill
 installation](../docs/skills.md). Shell access is required to execute commands.
 
 ## Install the Arm Enablement Skill for Codex

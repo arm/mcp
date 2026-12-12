@@ -1,14 +1,15 @@
 # CLI skills and MCP client compatibility
 
 Arm MCP exposes only `knowledge_base_search` as a tool. Image inspection,
-migration scans, and assembly analysis run through the agent's shell. The server
-ships their instructions as portable Agent Skills:
+migration scans, assembly analysis, and ExecuTorch development run through the
+agent's shell. The server ships their instructions as portable Agent Skills:
 
 | Skill/prompt name | Resource URI |
 | --- | --- |
 | `arm-container-inspect` | `skill://arm-container-inspect/SKILL.md` |
 | `arm-migrate-ease-scan` | `skill://arm-migrate-ease-scan/SKILL.md` |
 | `arm-assembly-analyze` | `skill://arm-assembly-analyze/SKILL.md` |
+| `arm-executorch` | `skill://arm-executorch/SKILL.md` |
 
 ## How the server publishes skills
 
@@ -50,7 +51,7 @@ filesystem access. The server does not execute commands when a skill is read.
 
 ## Installing the same skills locally
 
-Copy the three skill directories from `arm_mcp_definitions/skills/` into the skill directory
+Copy the four skill directories from `arm_mcp_definitions/skills/` into the skill directory
 supported by your client. For example, from a repository checkout:
 
 ```sh
@@ -58,7 +59,8 @@ supported by your client. For example, from a repository checkout:
 mkdir -p "$HOME/.agents/skills"
 cp -R arm_mcp_definitions/skills/arm-container-inspect \
   arm_mcp_definitions/skills/arm-migrate-ease-scan \
-  arm_mcp_definitions/skills/arm-assembly-analyze "$HOME/.agents/skills/"
+  arm_mcp_definitions/skills/arm-assembly-analyze \
+  arm_mcp_definitions/skills/arm-executorch "$HOME/.agents/skills/"
 ```
 
 For an image-only installation, extract the same files to a fresh staging
@@ -84,10 +86,11 @@ tool allowlists and reload the server. Keep `knowledge_base_search`. Existing
 stdio Docker configurations still work. Their `/workspace` mount is optional
 and used for logs; CLI workflows use the client's source and report paths.
 
-Skopeo, LLVM MCA, migrate-ease, Git, and their support packages are not bundled
-in the server image. The skills run through the client's shell and contain the
-user-environment prerequisite and isolated-install guidance. Scans retain
-output files for review and validation.
+Skopeo, LLVM MCA, migrate-ease, Git, ExecuTorch, PyTorch, and their support
+packages are not bundled in the server image. The skills run through the
+client's shell and contain user-environment prerequisite and isolated-install
+guidance. Scans retain reports, while ExecuTorch workflows retain artifacts and
+validation evidence for review.
 
 ## Validation
 

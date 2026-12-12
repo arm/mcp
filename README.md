@@ -17,7 +17,7 @@ The server exposes one MCP tool, **`knowledge_base_search`**, for [keyword and s
 across Arm documentation, learning resources, intrinsics, and software compatibility,
 with technical-name aliases.
 
-Three bundled Agent Skills guide the assistant in running commands through its
+Four bundled Agent Skills guide the assistant in running commands through its
 own shell:
 
 | Skill | CLI workflow | Replaces MCP tools |
@@ -25,6 +25,7 @@ own shell:
 | `arm-container-inspect` | Skopeo or Docker Buildx image/platform inspection | `check_image`, `skopeo` |
 | `arm-migrate-ease-scan` | migrate-ease scans for C/C++, Python, Go, Rust, Java, JavaScript, Dockerfile | `migrate_ease_scan` |
 | `arm-assembly-analyze` | LLVM MCA assembly throughput/resource analysis | `mca` |
+| `arm-executorch` | ExecuTorch development for Arm CPUs with XNNPACK and Cortex-M targets with Ethos-U | — |
 
 Skills are served as standard MCP resources (`skill://<name>/SKILL.md`) with
 file manifests and as same-named MCP prompts. See
