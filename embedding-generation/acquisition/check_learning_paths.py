@@ -22,6 +22,7 @@ from learn_repository import (
     acquire_repository,
     is_learn_url,
     public_url,
+    validate_published_families,
 )
 
 
@@ -36,7 +37,9 @@ def read_checkout(root, revision):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
             raise ValueError(f"Invalid or oversized Learn source: {path}")
         files[path.relative_to(root).as_posix()] = path.read_bytes().decode("utf-8-sig")
-    return Repository(REPOSITORIES["learning_paths"], revision, files)
+    snapshot = Repository(REPOSITORIES["learning_paths"], revision, files)
+    validate_published_families(snapshot, "learning_paths")
+    return snapshot
 
 
 def source_urls(repository, sources_csv):
@@ -47,6 +50,15 @@ def source_urls(repository, sources_csv):
         if "URL" not in (reader.fieldnames or []):
             raise ValueError(f"{sources_csv}: missing URL column")
         for row in reader:
+            primary_url = normalize_source_url(row.get("URL", ""))
+            if (
+                is_learn_url(primary_url)
+                and not is_public_learn_url(primary_url)
+                and public_url(primary_url) not in repository.by_url
+            ):
+                # Production reconciliation discards the entire row, including
+                # its transcript, before validating any remaining sources.
+                continue
             for field in ("URL", "Transcript Source URL"):
                 url = normalize_source_url(row.get(field, ""))
                 if not is_learn_url(url) or is_public_learn_url(url):

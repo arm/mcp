@@ -158,15 +158,21 @@ def acquire_repository(kind, session):
         ) from None
     print(f"[LEARN SOURCE] {repository}@{revision}: {len(files)} source files")
     snapshot = Repository(repository, revision, files)
+    validate_published_families(snapshot, kind)
+    return snapshot
+
+
+def validate_published_families(snapshot, kind):
+    """Reject incomplete snapshots in both archive and checkout acquisition."""
     families = (
         ("learning-paths", "install-guides") if kind == "learning_paths" else (kind,)
     )
     for family in families:
         if not any(path.startswith(f"content/{family}/") for path in snapshot.pages):
             raise ValueError(
-                f"Learn snapshot has no published {family} pages: {repository}@{revision}"
+                f"Learn snapshot has no published {family} pages: "
+                f"{snapshot.repository}@{snapshot.revision}"
             )
-    return snapshot
 
 
 @dataclass

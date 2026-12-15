@@ -123,3 +123,54 @@ def test_sparse_checkout_uses_production_parser_and_reports_revision(sources, tm
     assert result["pages_parsed"] == 4
     (root / ROOT / "lesson.md").write_text("{{< unsupported >}}")
     assert check.main(args) == 1
+
+
+@pytest.mark.parametrize("family", ["learning-paths", "install-guides"])
+@pytest.mark.parametrize("publication", ["missing", "draft"])
+def test_sparse_checkout_requires_published_families(sources, tmp_path, family, publication):
+    root = tmp_path / "content-checkout"
+    for path, content in snapshot().files.items():
+        if path.startswith(f"content/{family}/"):
+            if publication == "missing":
+                continue
+            content = "---\ndraft: true\n---\nUnpublished."
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    # A curated page outside both required families must not mask missing coverage.
+    sources.write_text("URL\nhttps://learn.arm.com/migration/\n")
+    report = tmp_path / "report.json"
+    assert check.main(["--sources", str(sources), "--report", str(report),
+                       "--content-root", str(root), "--content-revision", SHA]) == 1
+    result = json.loads(report.read_text())
+    assert result["status"] == "failure"
+    assert result["revision"] == SHA
+    assert f"no published {family} pages" in result["error"]
+
+
+@pytest.mark.parametrize("primary", [
+    "https://learn.arm.com/retired/",
+    "https://learn.arm.com/learning-paths/cross-platform/example/draft/",
+])
+@pytest.mark.parametrize("transcript", [
+    "https://learn.arm.com/missing-transcript/",
+    "https://learn.arm.com/transcript/",
+])
+def test_discarded_primary_rows_do_not_select_transcripts(sources, primary, transcript):
+    repo = snapshot({"content/transcript.md": "{{< unsupported >}}"})
+    sources.write_text(f"URL,Transcript Source URL\n{primary},{transcript}\n")
+    result = check.check_repository(repo, sources)
+    assert result["failures"] == []
+    assert result["pages_parsed"] == 3  # Discovered LP and guide pages only.
+    assert "https://learn.arm.com/transcript/" not in check.source_urls(repo, sources)
+
+
+@pytest.mark.parametrize("primary", [
+    "https://learn.arm.com/learning-paths/cross-platform/example/",
+    "https://learn.arm.com/courses/current/",
+    "https://example.com/video",
+])
+def test_retained_primary_rows_still_validate_transcripts(sources, primary):
+    sources.write_text(f"URL,Transcript Source URL\n{primary},https://learn.arm.com/missing/\n")
+    with pytest.raises(ValueError, match="Missing or unpublished Learn transcript"):
+        check.check_repository(snapshot(), sources)

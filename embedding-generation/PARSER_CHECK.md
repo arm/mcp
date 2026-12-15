@@ -15,6 +15,9 @@ These are exactly the source paths read by production's archive reader. The pinn
 checkout action uses `blob:none` filtering for sparse checkouts, avoiding unrelated
 media. The checkout's exact `git rev-parse HEAD` SHA is passed to the checker and
 recorded in its report. The production `Repository` indexes those source bytes.
+Both acquisition paths share production's presence validation: the snapshot must
+contain published Learning Path and Install Guide pages. Curated CSV sources from
+another family cannot make an incomplete snapshot pass.
 
 To reproduce CI locally, from the repository root:
 
@@ -42,8 +45,9 @@ uses the current UTC time, as production does.
 The check selects production `Repository.discovered_sources()` (published LP
 roots and Install Guides), plus repository-backed `URL` and `Transcript Source URL`
 entries in `vector-db-sources.csv`. It uses the production URL normalizer and
-canonical/alias lookup. Ordinary retired/unpublished CSV URLs are omitted as in
-production reconciliation; missing transcript sources fail. Courses and Insights
+canonical/alias lookup. Rows with retired/unpublished primary repository URLs are
+omitted in full, including their transcripts, as in production reconciliation.
+Missing transcript sources still fail for retained rows. Courses and Insights
 use a different public-HTML acquisition path and are outside this repository check.
 
 Each selected source goes through `Repository.documents(url)`, the same method
@@ -141,11 +145,13 @@ result or includes GitHub runner scheduling, action setup, artifacts or cleanup.
 Reviewed `tests/test_learn_repository.py`, `tests/test_generate_chunks.py`, the
 source-metadata tests and the existing knowledge-base/integration workflows.
 No standalone LP checks were found that assert only parse success for live content.
-**Removed tests: 0; removed test lines: 0.** The six new test functions (seven cases) cover corpus
+**Removed tests: 0; removed test lines: 0.** The nine new test functions (18 cases) cover corpus
 selection, the exit/report contract, unsupported-shortcode failure, acquisition
 failure, empty coverage and the sparse-checkout path (including its shortcode
 template), plus file-specific frontmatter/publication errors in the production
-parser. Net testing-code change: 125 added lines.
+parser. Additional regressions cover missing/unpublished required content families,
+discarded primary rows with missing or unparseable transcripts, and continued
+transcript validation for retained rows. Net testing-code change: 176 added lines.
 
 Retained coverage is distinct from successful parsing:
 
