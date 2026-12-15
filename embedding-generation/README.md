@@ -158,6 +158,11 @@ raw-heading sanitization and duplicate handling. Learning Path frontmatter secti
 use the published `about-marker` and `generated-summary-faq` anchors. Unknown Hugo
 shortcodes fail explicitly so new content formats cannot silently lose text.
 
+The independent [Learning Path parser PR check](PARSER_CHECK.md) exercises this
+production parser against the current public repository snapshot, without models,
+chunk output or vector-store generation. It records the content revision and
+separate acquisition/parsing timings on every PR.
+
 Regenerate chunks and vector artifacts to publish changes to this parsing code.
 Publish rebuilt artifacts and update the runtime pin; refresh stale build-input
 pins first.

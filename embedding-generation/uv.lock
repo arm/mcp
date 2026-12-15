@@ -66,6 +66,13 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+parser = [
+    { name = "beautifulsoup4" },
+    { name = "markdown-it-py" },
+    { name = "pypdf" },
+    { name = "pyyaml" },
+    { name = "requests" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -89,6 +96,13 @@ requires-dist = [
 dev = [
     { name = "pytest" },
     { name = "ruff" },
+]
+parser = [
+    { name = "beautifulsoup4" },
+    { name = "markdown-it-py" },
+    { name = "pypdf" },
+    { name = "pyyaml" },
+    { name = "requests" },
 ]
 
 [[package]]

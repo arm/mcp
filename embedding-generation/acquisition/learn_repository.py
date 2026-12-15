@@ -229,9 +229,12 @@ class Repository:
             # draft flag) can be mistaken for instructional Markdown.
             source = re.sub(r"\A(?:[ \t]*\r?\n)+", "", source.lstrip("\ufeff"))
             frontmatter, body = split_frontmatter(source)
-            metadata = (
-                yaml.load(frontmatter, Loader=yaml.BaseLoader) if frontmatter else {}
-            )
+            try:
+                metadata = (
+                    yaml.load(frontmatter, Loader=yaml.BaseLoader) if frontmatter else {}
+                )
+            except yaml.YAMLError as error:
+                raise ValueError(f"{path}: invalid frontmatter: {error}") from error
             if not isinstance(metadata, dict):
                 raise ValueError(f"{path}: expected frontmatter mapping")
             parsed[path] = (metadata, body)
@@ -242,7 +245,11 @@ class Repository:
                 if ancestor and isinstance(ancestor[0].get("cascade"), dict):
                     inherited.update(ancestor[0]["cascade"])
             metadata = inherited | metadata
-            if not is_published(metadata, now):
+            try:
+                published = is_published(metadata, now)
+            except (ValueError, TypeError, AttributeError) as error:
+                raise ValueError(f"{path}: invalid publication metadata: {error}") from error
+            if not published:
                 continue
             relative = path.removeprefix("content/")
             filename = PurePosixPath(relative).name
