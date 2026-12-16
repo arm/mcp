@@ -6,20 +6,16 @@
 import argparse
 import csv
 import json
-import os
 import re
 import sys
 from pathlib import Path
 from time import perf_counter
-
-import requests
 
 from document_chunking import normalize_source_url
 from learn_public import is_public_learn_url
 from learn_repository import (
     REPOSITORIES,
     Repository,
-    acquire_repository,
     is_learn_url,
     public_url,
     validate_published_families,
@@ -110,29 +106,20 @@ def main(argv=None):
     parser.add_argument("--sources", type=Path,
                         default=Path(__file__).resolve().parents[1] / "vector-db-sources.csv")
     parser.add_argument("--report", type=Path, help="Write revision, coverage and timings as JSON")
-    parser.add_argument("--content-root", type=Path, help="Use a sparse content checkout instead of the archive")
-    parser.add_argument("--content-revision", help="Full commit SHA of the content checkout")
+    parser.add_argument("--content-root", type=Path, required=True, help="Sparse content checkout")
+    parser.add_argument("--content-revision", required=True, help="Full commit SHA of the content checkout")
     args = parser.parse_args(argv)
-    if bool(args.content_root) != bool(args.content_revision):
-        parser.error("--content-root and --content-revision must be supplied together")
-    if args.content_revision and not re.fullmatch(r"[0-9a-f]{40}", args.content_revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", args.content_revision):
         parser.error("--content-revision must be a full commit SHA")
     started = perf_counter()
     result = {
         "repository": REPOSITORIES["learning_paths"],
-        "ref": os.getenv("LEARN_LEARNING_PATHS_REF", "production"),
         "revision": args.content_revision,
-        "acquisition": "sparse-checkout" if args.content_root else "production-archive",
         "status": "failure",
     }
     try:
-        if args.content_root:
-            repository = read_checkout(args.content_root, args.content_revision)
-        else:
-            with requests.Session() as session:
-                repository = acquire_repository("learning_paths", session)
-        result["acquisition_and_index_seconds"] = perf_counter() - started
-        result["revision"] = repository.revision
+        repository = read_checkout(args.content_root, args.content_revision)
+        result["source_load_seconds"] = perf_counter() - started
         result.update(check_repository(repository, args.sources))
         result["status"] = "failure" if result["failures"] else "success"
     except Exception as error:

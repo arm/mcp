@@ -13,9 +13,6 @@ jobs:
     timeout-minutes: 10
     # Independent of all existing jobs; do not add needs or path filters.
     steps:
-      - name: Start elapsed timer
-        run: echo "PARSER_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
-
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -30,10 +27,6 @@ jobs:
           version: '0.13.4'
           enable-cache: true
           cache-dependency-glob: embedding-generation/uv.lock
-
-      - name: Install parser dependencies
-        working-directory: embedding-generation
-        run: uv sync --locked --only-group parser
 
       - name: Acquire Learning Path source snapshot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -54,22 +47,6 @@ jobs:
           uv run --locked --only-group parser python -u acquisition/check_learning_paths.py \
             --content-root ../learn-content --content-revision "$content_revision" \
             --report "$RUNNER_TEMP/learning-path-parser/report.json"
-
-      - name: Summarize timing and result
-        if: ${{ always() }}
-        shell: bash
-        run: |
-          elapsed=$(( $(date +%s) - PARSER_JOB_START ))
-          {
-            echo '### Learning Path parser'
-            echo "Elapsed through summary (checkout, setup, acquisition and parsing): ${elapsed}s."
-            echo 'Full job duration, post steps and queue delay: use the completed Actions job timestamps.'
-            if [ -f "$RUNNER_TEMP/learning-path-parser/report.json" ]; then
-              echo '<pre>'
-              python -c 'import html, os, pathlib; print(html.escape((pathlib.Path(os.environ["RUNNER_TEMP"]) / "learning-path-parser/report.json").read_text()))'
-              echo '</pre>'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Retain parser report
         if: ${{ always() }}

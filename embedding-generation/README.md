@@ -158,14 +158,63 @@ raw-heading sanitization and duplicate handling. Learning Path frontmatter secti
 use the published `about-marker` and `generated-summary-faq` anchors. Unknown Hugo
 shortcodes fail explicitly so new content formats cannot silently lose text.
 
-The independent [Learning Path parser PR check](PARSER_CHECK.md) exercises this
-production parser against the current public repository snapshot, without models,
-chunk output or vector-store generation. It records the content revision and
-separate acquisition/parsing timings on every PR.
-
 Regenerate chunks and vector artifacts to publish changes to this parsing code.
 Publish rebuilt artifacts and update the runtime pin; refresh stale build-input
 pins first.
+
+### Parser-only PR check
+
+`learning-path-parser.yml` runs on every PR, independently of existing checks.
+It checks out Markdown and the comparison-table template from the public Learning
+Paths `production` branch, records the exact SHA, and calls the production
+`Repository.documents()` parser. No chunks, models, embeddings or vector stores
+are generated. `uv run --locked --only-group parser` installs only parser dependencies.
+
+Coverage includes discovered Learning Paths/Install Guides and repository-backed
+CSV sources/transcripts. Both published content families must be present. Retired
+primary rows are discarded with their transcripts; missing transcripts on retained
+rows fail. Drafts and other unpublished pages follow production filtering. Courses
+and Insights use public HTML and are outside this repository-content check.
+
+To reproduce locally from the repository root:
+
+```sh
+git clone --depth 1 --filter=blob:none --no-checkout --branch production \
+  https://github.com/ArmDeveloperEcosystem/arm-learning-paths.git learn-content
+git -C learn-content sparse-checkout set --no-cone \
+  '/content/**/*.md' '/layouts/shortcodes/comparison-results-table.html'
+git -C learn-content checkout
+content_revision=$(git -C learn-content rev-parse HEAD)
+cd embedding-generation
+uv run --locked --only-group parser python acquisition/check_learning_paths.py \
+  --content-root ../learn-content --content-revision "$content_revision" \
+  --report parser-report.json
+```
+
+For an older snapshot, fetch and check out its recorded SHA first. Publication
+filtering uses the current time. Failures report the affected URL/files and return
+a nonzero exit code. Logs and the `learning-path-parser` artifact contain the SHA,
+coverage, failures, `source_load_seconds`, `parser_seconds` and `command_seconds`.
+Use Actions job start/end timestamps for total time including setup, acquisition,
+artifact upload and cleanup; workflow-to-job start delay measures scheduling.
+
+Initial hosted measurements before simplification (same content SHA
+`c6a399a91e2446862c9a00503796a4d67d8d3ff1`, 3,530 pages passed):
+
+| Concurrent PR run | Parser | Full parser job | Longest integration job |
+| --- | ---: | ---: | ---: |
+| [uv cache miss](https://github.com/arm/mcp/actions/runs/49663224330) | 29.88 s | 51 s | 279 s |
+| [uv cache hit](https://github.com/arm/mcp/actions/runs/49673187264) | 25.91 s | 45 s | 225 s |
+
+Existing integration-job start delays were 4–7 s, matching sampled baselines without
+this check. Both parser jobs finished first. Performance acceptance still needs
+representative comparisons of scheduling and overall PR completion; these samples
+do not isolate runner contention. Record any delay and its adjustment before
+claiming the requirement met.
+
+Existing content tests were reviewed; none were removed because they verify text,
+links, anchors, metadata or other behavior beyond successful parsing. New checker
+tests cover reporting and source selection, including both review regressions.
 
 ### Filter tags during ingestion
 

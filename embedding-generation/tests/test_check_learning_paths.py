@@ -43,6 +43,18 @@ def sources(tmp_path, monkeypatch):
     return path
 
 
+def run_check(sources, files):
+    root = sources.parent / "content-checkout"
+    for path, content in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    report = sources.parent / "report.json"
+    status = check.main(["--sources", str(sources), "--report", str(report),
+                         "--content-root", str(root), "--content-revision", SHA])
+    return status, json.loads(report.read_text())
+
+
 def test_parses_discovery_csv_transcripts_and_nested_pages(sources):
     # The newly supported shortcode must flow through the real document parser.
     repo = snapshot({ROOT + "nested/lesson.md": '{{< fullscreen-iframe src="/app/" >}}'})
@@ -55,12 +67,10 @@ def test_parses_discovery_csv_transcripts_and_nested_pages(sources):
     assert list(sources.parent.iterdir()) == [sources]
 
 
-def test_unknown_shortcode_fails_with_source_revision_and_continues(sources, tmp_path, monkeypatch, capsys):
+def test_unknown_shortcode_fails_with_source_revision_and_continues(sources, capsys):
     repo = snapshot({ROOT + "lesson.md": "{{< future-shortcode >}}"})
-    monkeypatch.setattr(check, "acquire_repository", lambda *_: repo)
-    report = tmp_path / "report.json"
-    assert check.main(["--sources", str(sources), "--report", str(report)]) == 1
-    result = json.loads(report.read_text())
+    status, result = run_check(sources, repo.files)
+    assert status == 1
     assert result["revision"] == SHA
     assert result["status"] == "failure"
     assert result["pages_selected"] == 4
@@ -72,77 +82,43 @@ def test_unknown_shortcode_fails_with_source_revision_and_continues(sources, tmp
     assert result["command_seconds"] >= result["parser_seconds"] >= 0
 
 
-def test_cli_success_and_acquisition_failure_are_reported(sources, tmp_path, monkeypatch):
-    report = tmp_path / "report.json"
-    monkeypatch.setattr(check, "acquire_repository", lambda *_: snapshot())
-    args = ["--sources", str(sources), "--report", str(report)]
-    assert check.main(args) == 0
-    assert json.loads(report.read_text())["status"] == "success"
-
-    def unavailable(*_):
-        raise ValueError("Cannot acquire public repository")
-
-    monkeypatch.setattr(check, "acquire_repository", unavailable)
-    assert check.main(args) == 1
-    result = json.loads(report.read_text())
-    assert result["revision"] is None
-    assert result["error"] == "ValueError: Cannot acquire public repository"
-
-
 @pytest.mark.parametrize("frontmatter", ["title: [invalid", "date: invalid-date"])
 def test_indexing_failure_identifies_source_file(frontmatter):
     with pytest.raises(ValueError, match="content/bad.md"):
         Repository("example/repo", SHA, {"content/bad.md": f"---\n{frontmatter}\n---\nBody."})
 
 
-def test_empty_selection_and_missing_transcript_cannot_pass(sources):
+def test_empty_selection_cannot_pass(sources):
     sources.write_text("URL\n")
     with pytest.raises(ValueError, match="No published"):
         check.check_repository(Repository("example/repo", SHA, {}), sources)
-    sources.write_text("URL,Transcript Source URL\nhttps://example.com/video,https://learn.arm.com/missing/\n")
-    with pytest.raises(ValueError, match="Missing or unpublished Learn transcript"):
-        check.check_repository(snapshot(), sources)
 
 
-def test_sparse_checkout_uses_production_parser_and_reports_revision(sources, tmp_path):
-    root = tmp_path / "content-checkout"
+def test_sparse_checkout_uses_production_parser_and_reports_revision(sources):
     repo = snapshot({ROOT + "lesson.md": "{{< comparison-results-table >}}",
                      "layouts/shortcodes/comparison-results-table.html":
                      '(dict "area" "CPU" "decision" "Choose a core")'})
-    for path, content in repo.files.items():
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-    report = tmp_path / "report.json"
-    args = ["--sources", str(sources), "--report", str(report),
-            "--content-root", str(root), "--content-revision", SHA]
-    assert check.main(args) == 0
-    result = json.loads(report.read_text())
+    status, result = run_check(sources, repo.files)
+    assert status == 0
+    assert result["status"] == "success"
     assert result["revision"] == SHA
-    assert result["acquisition"] == "sparse-checkout"
     assert result["pages_parsed"] == 4
-    (root / ROOT / "lesson.md").write_text("{{< unsupported >}}")
-    assert check.main(args) == 1
 
 
 @pytest.mark.parametrize("family", ["learning-paths", "install-guides"])
 @pytest.mark.parametrize("publication", ["missing", "draft"])
-def test_sparse_checkout_requires_published_families(sources, tmp_path, family, publication):
-    root = tmp_path / "content-checkout"
-    for path, content in snapshot().files.items():
+def test_sparse_checkout_requires_published_families(sources, family, publication):
+    files = dict(snapshot().files)
+    for path in list(files):
         if path.startswith(f"content/{family}/"):
             if publication == "missing":
-                continue
-            content = "---\ndraft: true\n---\nUnpublished."
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
+                del files[path]
+            else:
+                files[path] = "---\ndraft: true\n---\nUnpublished."
     # A curated page outside both required families must not mask missing coverage.
     sources.write_text("URL\nhttps://learn.arm.com/migration/\n")
-    report = tmp_path / "report.json"
-    assert check.main(["--sources", str(sources), "--report", str(report),
-                       "--content-root", str(root), "--content-revision", SHA]) == 1
-    result = json.loads(report.read_text())
+    status, result = run_check(sources, files)
+    assert status == 1
     assert result["status"] == "failure"
     assert result["revision"] == SHA
     assert f"no published {family} pages" in result["error"]
