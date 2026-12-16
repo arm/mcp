@@ -54,5 +54,5 @@ jobs:
         with:
           name: learning-path-parser
           path: ${{ runner.temp }}/learning-path-parser/report.json
-          retention-days: 30
+          retention-days: 14
           if-no-files-found: warn
