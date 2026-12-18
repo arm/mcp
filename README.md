@@ -183,6 +183,61 @@ run directly in the client's user environment as shown in each skill.
 
 After updating the configuration, restart your MCP client to load the Arm MCP server.
 
+## Knowledge-base search
+
+`knowledge_base_search` returns up to five ranked chunks by default. Optional settings:
+
+- `k`: an integer from 1 to 20 limiting initial matches, defaulting to 5 when omitted.
+  Explicit `null` and values outside this range are rejected. For targeted
+  follow-ups, consider `k=2–4` and increase it only when needed evidence is missing.
+- `filters`: `doc_type`, `product`, or `platform`, each accepting a
+  label or non-empty list. Values within a field use OR; fields use AND.
+  Matching ignores case and surrounding whitespace. Use known metadata labels;
+  records with missing tags cannot match a filter.
+
+Use filters for explicit restrictions or to narrow noisy results using observed
+labels. A platform list means OR: `["linux", "sve"]` cannot require both. Filter
+one tag and verify the other in the evidence. Relax uncertain inferred filters
+if tags are missing; increasing `k` cannot recover excluded results.
+
+Edition is no longer a request filter or result field. Remove `edition` from
+client filter objects; unsupported fields are rejected rather than ignored.
+Dashboard catalog variants remain distinct internally.
+
+```json
+{"query": "How do SVE predicated loads work?", "filters": {"doc_type": "reference", "product": "arm", "platform": "sve"}, "k": 3}
+```
+
+Choose `scope` for the amount of context:
+
+| Scope | Content returned |
+| --- | --- |
+| `chunks` (default) | Ranked matching chunks. |
+| `page` | All stored chunks from each matched page, in order. |
+
+Page expansion returns shared pages once. Filters and `k` select initial matches;
+they do not limit expanded content. Use expansion only when the user requests
+wider context, since responses can be large. No live pages are fetched.
+
+Expansion requires regenerated KB artifacts with complete ordering metadata;
+missing or conflicting context returns an error. The shared search library retains
+`parent_resource`; it is temporarily disabled in MCP pending further evaluation.
+See the [shared search documentation](arm_kb_search/README.md) for API and metadata details.
+
+MCP results preserve `url`, `title`, `heading`, `snippet`, `score`, array-valued
+`doc_type`, `product`, and `platform`, and extra context fields in their original
+order. Snippets remain unchanged, including headers, indentation, and whitespace.
+Cite URLs exactly as returned, including query parameters and fragments.
+
+The MCP response omits `distance` and `url_tracking_instruction`. When supplied
+by the search library, one Arm disclaimer appears on the first applicable Arm
+result and covers all Arm-domain results in that response. Routing and citation
+guidance remain in the tool description, with session instructions as additional
+context.
+
+This formatting applies only to MCP. The shared Python API retains `distance`
+and, when configured, per-result tracking instructions and Arm disclaimers.
+
 ## Logging
 
 Depending on usage, the server may write two log files under `/workspace`. With the

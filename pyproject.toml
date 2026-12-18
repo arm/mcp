@@ -1,9 +1,10 @@
 [project]
 name = "arm-kb-search"
-version = "0.5.5"
+version = "0.7.1"
 requires-python = ">=3.10"
 dependencies = [
   "numpy",
+  "pydantic>=2,<3",
   "rank-bm25",
   "regex",
   "sentence-transformers>=6.1.0",

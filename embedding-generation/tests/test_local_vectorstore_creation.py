@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import csv
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ import torch
 import yaml
 from arm_kb_search import resources
 from arm_kb_search.analysis import Synonyms, analyze, name_keys
+from arm_kb_search.context import DocumentContextIndex
 from transformers import AutoTokenizer
 
 import document_chunking as intrinsic_source
@@ -46,7 +48,9 @@ def test_load_local_yaml_files_requires_intrinsic_chunks(tmp_path, monkeypatch):
 def test_serialized_search_text_preserves_field_and_body_boundaries(tmp_path, monkeypatch):
     body = 'CLI\n\nUse PyTorch.'
     record = {"uuid": "a", "chunk_uuid": "a", "url": "https://example.org/guide", "title": "AWS",
-              "heading": "CLI", "heading_path": ["AWS", "CLI"], "keywords": "", "content": body}
+              "heading": "CLI", "heading_path": ["AWS", "CLI"], "keywords": "", "content": body,
+              "page_url": "https://example.org/source?version=2", "parent_page_url": "https://learn.arm.com/path/",
+              "document_context": {"format": 1, "url": "https://example.org/guide", "chunk_index": 0, "chunk_count": 1}}
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["local_vectorstore_creation.py", "--model-path", "unused"])
     monkeypatch.setattr(vectorstore, "load_local_yaml_files", lambda: [record])
@@ -59,6 +63,11 @@ def test_serialized_search_text_preserves_field_and_body_boundaries(tmp_path, mo
     assert row["original_text"] == body
     assert vectorstore.embedding_input(row) == body
     assert row["search_text"].endswith(body)
+    for key in ("page_url", "parent_page_url"):
+        assert row[key] == record[key]
+        assert row[key] not in row["search_text"]
+    assert row["document_context"] == record["document_context"]
+    assert "chunk_index" not in row["search_text"]
 
 
 def test_vectorstore_serialization_preserves_dashboard_scope(tmp_path, monkeypatch):
@@ -75,6 +84,8 @@ def test_vectorstore_serialization_preserves_dashboard_scope(tmp_path, monkeypat
             version="",
             platform="linux",
             edition="open-source",
+            filter_metadata={"doc_type": ["compatibility"], "product": ["arm"],
+                             "platform": ["linux", "windows"]},
         ),
         dict(
             uuid="b",
@@ -99,7 +110,10 @@ def test_vectorstore_serialization_preserves_dashboard_scope(tmp_path, monkeypat
         metadata[0]["platform"] == "linux" and metadata[0]["edition"] == "open-source"
     )
     assert metadata[0]["product"] == metadata[0]["version"] == ""
+    assert metadata[0]["filter_metadata"] == records[0]["filter_metadata"]
+    assert "filter_metadata" not in metadata[1]
     assert metadata[1]["platform"] == metadata[1]["edition"] == ""
+    assert all(not {"page_url", "parent_page_url"} & row.keys() for row in metadata)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -137,6 +151,7 @@ def record(text, identifier="doc"):
         url="https://example.com/guide?version=2#section",
         resolved_url="https://example.com/source#original", title="Original title",
         heading_path=["Chapter", "Section"], keywords="Arm", custom={"keep": True},
+        filter_metadata={"platform": ["linux", "windows"]},
     )
 
 
@@ -170,10 +185,34 @@ def test_cap_preserves_exact_text_metadata_and_piece_identity(tokenizer, identif
         assert piece["uuid"] != identifier and piece["chunk_uuid"] != identifier
         assert (piece["source_part"], piece["source_parts"]) == (number, len(pieces))
         assert piece["search_text"] == "Metadata title keywords " + piece["original_text"]
-        for key in ("url", "resolved_url", "title", "heading_path", "keywords", "custom"):
+        for key in ("url", "resolved_url", "title", "heading_path", "keywords", "custom", "filter_metadata"):
             assert piece[key] == row[key]
     assert cursor == len(text)
     assert vectorstore.split_embedding_inputs([row], tokenizer) == pieces
+
+
+def test_duplicate_generated_pieces_expand_complete_context_once(tokenizer):
+    root = "https://learn.arm.com/learning-paths/cross-platform/example/"
+    pages = [root, root + "step/"]
+    rows = [record("\tint café = foo(a, b);  // 雪\r\n" * 400 + "  \n", "root"),
+            record("Second page", "step")]
+    for row, url in zip(rows, pages):
+        row["document_context"] = dict(format=1, url=url, chunk_index=0, chunk_count=1,
+                                       parent_page_url=root, learning_path_pages=pages)
+    duplicate = deepcopy(rows[0])
+    duplicate["document_context"].update(url=root.rstrip("/"), parent_page_url=root + "?utm_source=copy",
+                                         learning_path_pages=[root + "#intro", pages[1]])
+    pieces = vectorstore.split_embedding_inputs([*rows, duplicate], tokenizer)
+    assert sum(piece.get("parent_uuid") == "root" for piece in pieces) > 2
+    pieces.reverse()
+    before = deepcopy(pieces)
+    state = resources.SearchResources(pieces, None, None, None)
+    catalog = DocumentContextIndex(pieces, state)
+    for scope, expected in (("page", rows[:1]), ("parent_resource", rows)):
+        hits = catalog.expand([{"metadata": pieces[0]}], scope)
+        assert [state.snippet_for(hit["metadata"]) for hit in hits] == [row["original_text"] for row in expected]
+        assert [hit["context"]["page_url"] for hit in hits] == pages[:len(expected)]
+    assert pieces == before
 
 
 def test_bad_search_text_is_rejected(tokenizer):
@@ -273,6 +312,10 @@ def test_intrinsics_embed_one_source_card_without_splitting_full_text(tokenizer,
     ("uint8_t **", "uint8_t **"),
     ("const uint8_t *const *", "const uint8_t *const *"),
     ("svbool_t", "scalable predicate mask"),
+    ("mve_pred16_t", "16-bit MVE predicate mask"),
+    ("svcount_t", "scalable predicate-as-counter"),
+    ("mfloat8x16_t", "16 lanes of 8-bit modal floating point, 128-bit vector"),
+    ("svmfloat8_t", "scalable vector of 8-bit modal floating point elements"),
 ])
 def test_intrinsic_source_type_descriptions(ctype, description):
     assert intrinsic_source.intrinsic_type_description(ctype) == description
@@ -334,15 +377,25 @@ def test_card_preserves_operation_and_signature_but_omits_shared_template():
     assert "full pseudocode" in record["original_text"]
 
 
+@pytest.mark.parametrize("isa,expected", [
+    ("SME and SME2 / SVE2", True), ("SME and SME2 / SVE", True), ("SME and SME2", False),
+])
+def test_predicate_lane_description_recognizes_combined_families(isa, expected):
+    record = {"heading": "svfirstp_b8", "product": isa, "keywords": "",
+              "original_text": "The signature is as follows:\n`svbool_t svfirstp_b8(svbool_t pg, svbool_t pn);`"}
+    text = intrinsic_source.intrinsic_embedding_text(record)
+    assert ("Predicate controls 8-bit lanes." in text) == expected
+
+
 def test_card_preserves_unexpanded_types_and_full_signature():
-    signature = "svcount_t example(enum future_pattern pattern, const int lane, mfloat8_t value);"
+    signature = "future_vector_t example(enum future_pattern pattern, const int lane, future_float_t value);"
     record = {"heading": "example", "product": "SVE", "keywords": "",
               "original_text": "The signature is as follows:\n`" + signature + "`\n"}
     text = intrinsic_source.intrinsic_embedding_text(record)
-    assert "Returns: svcount_t." in text
+    assert "Returns: future_vector_t." in text
     assert "Input pattern: enum future_pattern." in text
     assert "Input lane: signed integer scalar." in text
-    assert "Input value: mfloat8_t." in text
+    assert "Input value: future_float_t." in text
     assert text.endswith("Signature: " + signature)
 
 
@@ -352,12 +405,35 @@ def test_nonintrinsic_chunk_is_unchanged():
 
 
 @pytest.mark.parametrize("legacy_views", [False, True])
-def test_prepared_chunks_roundtrip_without_reparsing(tmp_path, monkeypatch, gc, legacy_views):
+@pytest.mark.parametrize("isa,fallback,override,platforms", [
+    ("Neon", False, None, ["neon"]),
+    ("SVE", False, None, ["sve"]),
+    ("SVE2", False, None, ["sve2"]),
+    ("SME", False, None, ["sme"]),
+    ("SME2", True, None, ["sme2"]),
+    ("SME and SME2 / SVE2", False, None, ["sme", "sme2", "sve2"]),
+    ("SME and SME2 / SVE2", True, None, ["sme", "sme2", "sve2"]),
+    ("Neon / SVE / Neon", True, None, ["neon", "sve"]),
+    ("Helium", False, None, ["helium"]),
+    ("MVE", True, None, ["helium"]),
+    ("ACLE", True, None, None),
+    ("not-sve", False, None, None),
+    ("Neon", False, [], []),
+    ("Neon", False, ["windows"], ["windows"]),
+])
+def test_prepared_chunks_roundtrip_without_reparsing(
+    tmp_path, monkeypatch, gc, legacy_views, isa, fallback, override, platforms
+):
     source = tmp_path / "intrinsics"
     source.mkdir()
     monkeypatch.setenv("INTRINSIC_CHUNKS_DIR", str(source))
     monkeypatch.setenv("YAML_DATA_DIR", str(tmp_path / "guides"))
-    raw = {**chunk(), "uuid": "a", "title": "Arm Intrinsics - vaddq_u8"}
+    raw = {**chunk(isa), "uuid": "a", "title": "Arm Intrinsics - vaddq_u8"}
+    if override is not None:
+        raw["filter_metadata"] = {"platform": override}
+    if fallback:
+        raw["product"] = isa
+        raw["content"] = raw["content"].split("architecture. ", 1)[1]
     if legacy_views:
         raw["embedding_texts"] = {"compact": "stale compact text", "detailed": "stale detailed text"}
     path = source / "chunk_a.yaml"
@@ -367,7 +443,7 @@ def test_prepared_chunks_roundtrip_without_reparsing(tmp_path, monkeypatch, gc, 
     inputs = []
 
     def encode(metadata, *args):
-        inputs.append([r["embedding_text"] for r in metadata])
+        inputs.append([vectorstore.embedding_input(r) for r in metadata])
         return np.ones((len(metadata), 384), dtype=np.float32), metadata
 
     monkeypatch.setattr(vectorstore, "create_embeddings", encode)
@@ -380,20 +456,52 @@ def test_prepared_chunks_roundtrip_without_reparsing(tmp_path, monkeypatch, gc, 
     gc.prepare_intrinsic_chunks()
     assert path.read_text() == prepared
     record = yaml.safe_load(prepared)
+    expected_tags = {"doc_type": ["reference"], "product": ["arm"]}
+    if platforms is not None:
+        expected_tags["platform"] = platforms
+    assert record["filter_metadata"] == expected_tags
+    assert record["product"] == isa
+    assert record["heading_path"] == [isa, "vaddq_u8"]
+    assert record["embedding_text"].startswith(f"{isa} intrinsic vaddq_u8.")
     assert record["keywords"] == "vaddq_u8, neon, addition"
     assert isinstance(record.get("embedding_text"), str)
     assert "16 lanes of 8-bit unsigned integer" in record["embedding_text"]
     assert "embedding_texts" not in record
+
+    # Exercise the contributor CSV -> source parser -> YAML -> vector JSON path
+    # alongside the prepared intrinsic, using the existing round-trip fixture.
+    csv_path = tmp_path / "sources.csv"
+    with csv_path.open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["Site Name", "Display Name", "URL", "Doc Type", "Product", "Platform"])
+        writer.writerow(["Install Guides", "Guide", "https://example.org/guide", "guide", "arm",
+                         '["linux","windows","sme2","cme","mali","google-colab","cortex-m","agi-cpu"]'])
+    config, count = gc.readInCSV(csv_path)
+    assert count == 1
+    monkeypatch.setattr(gc, "fetch_with_logging", lambda url: SimpleNamespace(
+        url=url, content=b"# Guide\n\nBuild an SME2 application on Linux or Windows, profile CME performance, and optimize Mali shaders.",
+        headers={"content-type": "text/markdown"}))
+    guide = gc.create_chunks_for_source(
+        config["urls"][0], config["source_names"][0], config["site_names"][0], "",
+        metadata_overrides=config["metadata_overrides"][0])[0].toDict()
+    (tmp_path / "guides").mkdir()
+    (tmp_path / "guides/guide.yaml").write_text(yaml.safe_dump(guide))
 
     def unexpected_parse(*args):
         raise AssertionError("Prepared chunks must not be parsed again")
 
     monkeypatch.setattr(intrinsic_source, "normalize_intrinsic_chunk", unexpected_parse)
     vectorstore.main()
-    assert inputs == [[record["embedding_text"]]]
-    saved = json.loads((tmp_path / "metadata.json").read_text())[0]
+    assert inputs == [[record["embedding_text"], guide["content"]]]
+    saved, saved_guide = json.loads((tmp_path / "metadata.json").read_text())
+    assert saved_guide["filter_metadata"] == config["metadata_overrides"][0]
+    assert saved_guide["doc_type"] == "Install Guides"
+    assert saved_guide["original_text"] == guide["content"]
     assert saved["original_text"] == record["content"]
     assert saved["doc_type"] == "Intrinsic"
+    assert saved["filter_metadata"] == record["filter_metadata"]
+    assert saved["product"] == isa
+    assert saved["heading_path"] == [isa, "vaddq_u8"]
     assert "embedding_text" not in saved
 
 

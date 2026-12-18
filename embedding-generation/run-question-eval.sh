@@ -108,7 +108,7 @@ if [[ "$skip_intrinsic_copy" -eq 0 ]]; then
 fi
 
 echo "Generating chunks from $sources_file"
-"$python_bin" generate-chunks.py "$sources_file"
+"$python_bin" acquisition/generate-chunks.py "$sources_file"
 
 echo "Acquiring locked embedding model in $embedding_model_dir"
 "$python_bin" acquire-model.py \

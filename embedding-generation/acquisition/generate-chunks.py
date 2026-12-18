@@ -18,21 +18,19 @@ import datetime
 import json
 import os
 import re
-import sys
 import uuid
 from pathlib import Path
 
 import requests
 import yaml
-from bs4 import BeautifulSoup
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from agi_product_brief import is_agi_product_brief
 from document_chunking import (
     arm_service_url_to_developer_url,
     chunk_parsed_document,
     is_arm_developer_documentation_url,
-    learn_learning_path_step_urls,
     normalize_source_url,
     parse_arm_documentation_api_json,
     parse_document_content,
@@ -40,6 +38,16 @@ from document_chunking import (
     source_to_fetch_url,
 )
 from ecosystem_dashboard import acquire_catalog
+from learn_public import is_public_learn_url
+from learn_repository import LearnSources, is_learn_url, public_url
+from source_metadata import (
+    METADATA_COLUMNS,
+    format_metadata_override,
+    read_metadata_overrides,
+    source_metadata_defaults,
+    validate_metadata_columns,
+    validate_metadata_overrides,
+)
 
 
 # Create a session with retry logic for resilient HTTP requests
@@ -66,19 +74,11 @@ def create_retry_session(
 http_session = create_retry_session()
 
 
-"""
-To fix:
-1. Prevent multiple learning paths from being used (compare URLs to existing chunks OR delete overlaps)
-2. Learning Path titles must come from index page...send through function along with Graviton.
-"""
-
 yaml_dir = os.getenv("YAML_OUTPUT_DIR", "yaml_data")
 details_file = os.getenv("CHUNK_DETAILS_FILE", "info/chunk_details.csv")
 
-chunk_index = 1
-
-# Global var to prevent duplication entries from cross platform learning paths
-cross_platform_lps_dont_duplicate = []
+# Reuse the same pinned source snapshots for discovery and chunking.
+learn_sources = LearnSources(http_session)
 
 # Reuse one validated source revision for dashboard discovery and chunking.
 ecosystem_dashboard_entries = None
@@ -89,6 +89,7 @@ known_source_urls = set()
 # List of all source entries (including existing and new)
 # Each entry is a dict: {site_name, license_type, display_name, url, keywords}
 all_sources = []
+source_csv_metadata_columns = []
 
 # Increase the file size limit, which defaults to '131,072'
 csv.field_size_limit(
@@ -101,9 +102,10 @@ def load_existing_sources(csv_file):
     Load existing sources from vector-db-sources.csv into memory.
     Populates known_source_urls set and all_sources list.
     """
-    global known_source_urls, all_sources
+    global known_source_urls, all_sources, source_csv_metadata_columns
     known_source_urls = set()
     all_sources = []
+    source_csv_metadata_columns = []
 
     if not os.path.exists(csv_file):
         print(f"Sources file '{csv_file}' does not exist. Starting fresh.")
@@ -111,8 +113,13 @@ def load_existing_sources(csv_file):
 
     with open(csv_file, "r", newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
+        validate_metadata_columns(reader.fieldnames or [], str(csv_file))
+        source_csv_metadata_columns = [
+            column for column in (reader.fieldnames or []) if column in METADATA_COLUMNS
+        ]
         for row in reader:
             url = row.get("URL", "").strip()
+            overrides = read_metadata_overrides(row, url)
             if url:
                 known_source_urls.add(url)
                 all_sources.append(
@@ -127,6 +134,8 @@ def load_existing_sources(csv_file):
                         ).strip(),
                     }
                 )
+                if overrides:
+                    all_sources[-1]["metadata_overrides"] = overrides
 
     print(f"Loaded {len(all_sources)} existing sources from '{csv_file}'")
 
@@ -172,25 +181,16 @@ def register_source(
     return True
 
 
-def get_install_guide_title(url):
-    """Return the title for a valid install-guide page, otherwise None."""
-    try:
-        response = http_session.get(url, timeout=60)
-    except requests.exceptions.RequestException as err:
-        print(f"[INSTALL GUIDE FETCH FAILED] {url}: {err}")
-        return None
-
-    if not response.ok:
-        return None
-
-    title = BeautifulSoup(response.text, "html.parser").find(id="ads-masthead-title")
-    return title.get_text(strip=True) if title else None
-
-
 def save_sources_csv(csv_file):
     """
     Write all sources (existing + new) to vector-db-sources.csv.
     """
+    metadata_columns = list(source_csv_metadata_columns)
+    for column, field in METADATA_COLUMNS.items():
+        if column not in metadata_columns and any(
+            field in source.get("metadata_overrides", {}) for source in all_sources
+        ):
+            metadata_columns.append(column)
     with open(csv_file, "w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(
@@ -201,7 +201,7 @@ def save_sources_csv(csv_file):
                 "URL",
                 "Keywords",
                 "Transcript Source URL",
-            ]
+            ] + metadata_columns
         )
         for source in all_sources:
             writer.writerow(
@@ -212,6 +212,11 @@ def save_sources_csv(csv_file):
                     source["url"],
                     source["keywords"],
                     source.get("transcript_source_url", ""),
+                ] + [
+                    format_metadata_override(
+                        source.get("metadata_overrides", {}).get(METADATA_COLUMNS[column])
+                    )
+                    for column in metadata_columns
                 ]
             )
 
@@ -235,6 +240,10 @@ class Chunk:
         content_type="",
         platform="",
         edition="",
+        page_url="",
+        parent_page_url="",
+        document_context=None,
+        filter_metadata=None,
     ):
         self.title = title
         self.url = url
@@ -249,6 +258,16 @@ class Chunk:
         self.content_type = content_type
         self.platform = platform
         self.edition = edition
+        self.filter_metadata = {
+            name: list(tags) for name, tags in (filter_metadata or {}).items()
+        }
+        self.context_metadata = {
+            key: value for key, value in {
+                "page_url": page_url, "parent_page_url": parent_page_url,
+            }.items() if value and value != url
+        }
+        if document_context:
+            self.context_metadata["document_context"] = document_context
 
         # Translate keyword list into comma-separated string, and add similar words to keywords.
         self.keywords = self.formatKeywords(keywords)
@@ -274,6 +293,8 @@ class Chunk:
             "content_type": self.content_type,
             "platform": self.platform,
             "edition": self.edition,
+            **({"filter_metadata": self.filter_metadata} if self.filter_metadata else {}),
+            **self.context_metadata,
         }
 
     def __repr__(self):
@@ -306,12 +327,10 @@ def create_ecosystem_dashboard_chunk(source_url, keywords_value):
     chunks = []
     for package in packages:
         keywords = list(dict.fromkeys(package.keywords + curated))
-        chunks.extend(
-            chunk_from_payload(payload, keywords)
-            for payload in chunk_parsed_document(
-                package.document, "Ecosystem Dashboard", keywords
-            )
-        )
+        for payload in chunk_parsed_document(package.document, "Ecosystem Dashboard", keywords):
+            chunk = chunk_from_payload(payload, keywords)
+            chunk.filter_metadata["platform"] = [package.document.platform]
+            chunks.append(chunk)
     return chunks
 
 
@@ -328,8 +347,20 @@ def reconcile_ecosystem_sources(discover=True):
         return
     catalog = build_ecosystem_dashboard_entries()
     curated = {}
+    metadata_overrides = {}
     for row in existing:
-        curated.setdefault(row["url"], []).extend(parse_keywords(row["keywords"], ""))
+        url = row["url"]
+        curated.setdefault(url, []).extend(parse_keywords(row["keywords"], ""))
+        overrides = metadata_overrides.setdefault(url, {})
+        for column, field in METADATA_COLUMNS.items():
+            if field not in row.get("metadata_overrides", {}):
+                continue
+            override = row["metadata_overrides"][field]
+            previous = overrides.get(field)
+            if previous is not None and override is not None and set(previous) != set(override):
+                raise ValueError(f"{column} for {url}: conflicting source overrides")
+            if previous is None:
+                overrides[field] = override
     missing = curated.keys() - catalog.keys()
     for url in sorted(missing):
         print(f"[ECOSYSTEM OMITTED SOURCE] Missing or invalid in snapshot: {url}")
@@ -353,6 +384,8 @@ def reconcile_ecosystem_sources(discover=True):
                 "transcript_source_url": "",
             }
         )
+        if metadata_overrides.get(url):
+            replacements[-1]["metadata_overrides"] = metadata_overrides[url]
     position = next(
         (
             i
@@ -368,330 +401,46 @@ def reconcile_ecosystem_sources(discover=True):
     known_source_urls = {row["url"] for row in all_sources}
 
 
-def createIntrinsicsDatabaseChunks():
-    def htmlToMarkdown(html_string):
-        # Step 0: Remove '<h4>Operation</h4>' as it isn't needed
-        html_string = re.sub(r"^<h4>Operation</h4>", "", html_string)
-
-        # Step 1: Replace <pre> tags with backticks for code block
-        html_string = re.sub(r"<pre>(.*?)</pre>", r"`\1`", html_string, flags=re.DOTALL)
-
-        # Step 2: Add newline after headers (like <h1>, <h2>, <h3>, etc.)
-        html_string = re.sub(r"<h[1-6]>(.*?)</h[1-6]>", r"\1\n", html_string)
-
-        # Step 3: Remove all other HTML tags
-        html_string = re.sub(r"<.*?>", "", html_string)
-
-        return html_string
-
-    # What devs care about:
-    #    What is this?              Description
-    #    Signature (code)           int8x8_t vadd_s8 (int8x8_t a, int8x8_t b);      Inputs and outputs
-    #    How to use it?             Add header file & compiler flag
-    #    Sudocode of how it works   'Operation' ID to then operation.json
-    #    URL to get more info       https://developer.arm.com/architectures/instruction-sets/intrinsics/#q=vadd_s8
-
-    # Read in .json files
-    intrinsics_directory_path = os.getenv("INTRINSICS_DATAPATH")
-    with open(intrinsics_directory_path + "/intrinsics.json", "r") as file:
-        intrinsics = json.load(file)
-    with open(intrinsics_directory_path + "/operations.json", "r") as file:
-        operations = json.load(file)
-
-    for intrinsic in intrinsics:
-        intrinsic_content = f"The `{intrinsic['name']}` intrinsic is part of the {intrinsic['SIMD_ISA']} instruction set architecture."
-
-        # Only include aarch64 intrinsics
-        if "A64" in intrinsic["Architectures"]:
-            description = intrinsic["description"]
-            # Exclude descriptions that don't exist or are simply 'Add' or 'Vector move'
-            if len(description.split(" ")) > 5:
-                intrinsic_content += (
-                    f" Here is a brief intrinsic description: {description}\n\n"
-                )
-
-            # Define signature:
-            signature = f"{intrinsic['return_type']['value']} {intrinsic['name']} ({', '.join(intrinsic['arguments'])});"
-            intrinsic_content += f"The signature for this intrinsic function is as follows:\n`{signature}`\n\n"
-
-            # Tell how to use:
-            intrinsic_content += f"To use this {intrinsic['SIMD_ISA']} intrinsic, add the following to your C/C++ project:\n"
-            intrinsic_content += "1. Add compiler flags to ensure architecture-specific optimizations are present (for both GCC and ArmClang):\n"
-            if intrinsic["SIMD_ISA"] == "Neon":
-                intrinsic_content += "`-march=armv8-a+simd`"
-            elif intrinsic["SIMD_ISA"] == "sve":
-                intrinsic_content += "`-march=armv8-a+sve`"
-            elif intrinsic["SIMD_ISA"] == "sve2":
-                intrinsic_content += "`-march=armv8-a+sve2`"
-            else:
-                print(
-                    "Intrinsic processing issue. resolve and run script again. Intrinsic SIMD_ISA: ",
-                    intrinsic["SIMD_ISA"],
-                )
-                sys.exit(0)
-            intrinsic_content += (
-                "\n2. Add the now included .h header file containing the intrinsic:\n"
-            )
-            if intrinsic["SIMD_ISA"] == "Neon":
-                intrinsic_content += "`#include <arm_neon.h>`"
-            else:
-                intrinsic_content += "`#include <arm_sve.h>`"
-            intrinsic_content += "\nYou can enable more specific microarchitectural optimizations (such as instruction scheduling, vectorization, and cache usage patterns) using the -mcpu flag and specifying the CPU in your machine.\n\n"
-
-            # Sudocode if present
-            if "Operation" in intrinsic:
-                op_id = intrinsic["Operation"]
-                operation_text = next(
-                    (
-                        item["item"]["content"]
-                        for item in operations
-                        if item["item"]["id"] == op_id
-                    ),
-                    None,
-                )
-                if operation_text:
-                    intrinsic_content += f"This is the sudocode for how the {intrinsic['name']} intrinsic operates:\n"
-                    intrinsic_content += htmlToMarkdown(operation_text)
-                else:
-                    print(
-                        "Operation matching issue. Resolve and run script again. Operation ID: ",
-                        op_id,
-                    )
-                    sys.exit(0)
-
-            keywords = [
-                intrinsic["name"],
-                intrinsic["SIMD_ISA"],
-                intrinsic["instruction_group"].replace("|", ", "),
-                "Intrinsic",
-            ]
-
-            url = "https://developer.arm.com/architectures/instruction-sets/intrinsics/"
-
-            chunk = Chunk(
-                title=f"Arm Intrinsics - {intrinsic['name']}",
-                url=f"{url}#q={intrinsic['name']}",
-                uuid=str(uuid.uuid4()),
-                keywords=keywords,
-                content=intrinsic_content,
-            )
-
-            chunkSaveAndTrack(url, chunk)
-
-    """
-    content:
-        <description> if more than 5 words...otherwise leave out.
-    SIGNATURE
-        The signature for this inrinsic function is as follows:
-        <return_type[value]> <name> (<'arguments' as comma seperated list>);
-        
-    HOW TO USE
-        To use this <SIMD_ISA> intrinsic, do the following:
-        1. Add the now included .h header file containing the intrinsic:
-        `#include <arm_neon.h>`
-        `#include <arm_sve.h>`
-
-        2. Add compiler flags to ensure architecture-specific optimizations are present (for both GCC and ArmClang)
-        `-march=armv8-a+simd`
-        `-march=armv8-a+sve`
-        `-march=armv8-a+sve+sve2`
-        You can enable more specific microarchitectural optimizations (such as instruction scheduling, vectorization, and cache usage patterns) using the -mcpu flag and specifying your machine's CPU.
-
-    SUDOCODE
-        This is the sudocode for how the <name> intrinsic operates.
-        <sudocode>
-    """
+def discover_learn_sources():
+    for source in learn_sources.discovered_sources():
+        register_source(**source)
 
 
-def processLearningPath(url, type, emit_chunks=True):
-    github_raw_link = "https://raw.githubusercontent.com/ArmDeveloperEcosystem/arm-learning-paths/refs/heads/production/content"
-    site_link = "https://learn.arm.com"
-
-    def chunkizeLearningPath(relative_url, title, keywords):
-        if not emit_chunks:
-            return
-        if relative_url.endswith("/"):
-            relative_url = relative_url[:-1]
-        MARKDOWN_url = github_raw_link + relative_url + ".md"
-        WEBSITE_url = site_link + relative_url
-
-        response = fetch_with_logging(MARKDOWN_url)
-        if response is None:
-            return
-        parsed_document = parse_document_content(
-            source_url=WEBSITE_url,
-            resolved_url=response.url,
-            response_content=response.content,
-            content_type=response.headers.get("content-type", "text/markdown"),
-            fallback_title=title,
-        )
-        chunk_payloads = chunk_parsed_document(
-            parsed_document,
-            doc_type=type,
-            keywords=keywords,
-        )
-
-        # 5) Create chunks for each snippet by adding metadata
-        for payload in chunk_payloads:
-            chunk = chunk_from_payload(payload, keywords, url=WEBSITE_url)
-            chunkSaveAndTrack(WEBSITE_url, chunk)
-
-    if type == "Learning Path":
-        # Prevent duplicate logging of cross-platform learningpaths via a local list. Check if URL is already in list. If so, move past URL. If not, add it and continue processing.
-        if "cross-platform" in url:
-            if url in cross_platform_lps_dont_duplicate:
-                print("NOT PROCESSING ", url, " already in list")
-                # Don't process URL
-                return
-            else:
-                print("Cross platform URL being added to list: ", url)
-                cross_platform_lps_dont_duplicate.append(url)
-
-        response = http_session.get(url, timeout=60)
-        soup = BeautifulSoup(response.text, "html.parser")
-
-        # Get learning path title and keywords once for registration
-        lp_title_elem = soup.find(id="learning-path-title")
-        if lp_title_elem:
-            lp_title = lp_title_elem.get_text()
-            ads_tags = soup.findAll("ads-tag")
-            lp_keywords = []
-            for tag in ads_tags:
-                keyword = tag.get_text().strip()
-                if keyword not in lp_keywords:
-                    lp_keywords.append(keyword)
-
-            # Register this learning path as a source
-            register_source(
-                site_name="Learning Paths",
-                license_type="CC4.0",
-                display_name=f"Learning Path - {lp_title}",
-                url=url,
-                keywords=lp_keywords,
-            )
-
-        for link in soup.find_all(class_="inner-learning-path-navbar-element"):
-            # Ignore mobile links
-            if "content-individual-a-mobile" not in link.get("class", []):
-                href = link.get("href")
-
-                # Ignore the index file
-                if "0-weight" in link.get("class", []):  # Ignore index
-                    continue
-                # Ignore links that start with _   (index, demo, next_steps, review)
-                if href.split("/")[-1].startswith("_"):
-                    continue
-
-                # Obtain title of learning path
-                title = (
-                    "Arm Learning Path - "
-                    + soup.find(id="learning-path-title").get_text()
-                )
-
-                # Obtain keywords of learning path
-                ads_tags = soup.findAll("ads-tag")
-                keywords = []
-                for tag in ads_tags:
-                    keyword = tag.get_text().strip()
-                    if keyword not in keywords:
-                        keywords.append(keyword)
-
-                chunkizeLearningPath(href, title, keywords)
-
-    elif type == "Install Guide":
-        igs_response = http_session.get(site_link + url, timeout=60)
-        igs_soup = BeautifulSoup(igs_response.text, "html.parser")
-        for ig_card in igs_soup.find_all(class_="tool-card"):
-            ig_rel_url = ig_card.get("link")
-            ig_url = site_link + ig_rel_url
-
-            ig_response = http_session.get(ig_url, timeout=60)
-            ig_soup = BeautifulSoup(ig_response.text, "html.parser")
-
-            # obtain title of Install Guide
-            ig_title_elem = ig_soup.find(id="install-guide-title")
-            if not ig_title_elem:
-                continue
-            ig_title = ig_title_elem.get_text()
-            title = "Install Guide - " + ig_title
-
-            # Obtain keywords of learning path
-            keywords = [ig_title, "install", "build", "download"]
-
-            # Register this install guide as a source
-            register_source(
-                site_name="Install Guides",
-                license_type="CC4.0",
-                display_name=title,
-                url=ig_url,
-                keywords=keywords,
-            )
-
-            # Processing to check for multi-install
-            multi_install_guides = ig_soup.find_all(class_="multi-install-card")
-            for guide in multi_install_guides:
-                sub_ig_rel_url = guide.get("link")
-                if not sub_ig_rel_url:
-                    continue
-                child_url = site_link + sub_ig_rel_url
-                child_title = get_install_guide_title(child_url)
-                if not child_title:
-                    continue
-
-                child_display_name = "Install Guide - " + child_title
-                child_keywords = [
-                    child_title,
-                    ig_title,
-                    "install",
-                    "build",
-                    "download",
-                ]
-                register_source(
-                    site_name="Install Guides",
-                    license_type="CC4.0",
-                    display_name=child_display_name,
-                    url=child_url,
-                    keywords=child_keywords,
-                )
-                chunkizeLearningPath(sub_ig_rel_url, child_display_name, child_keywords)
-
-            # If not multi-install (most cases)
-            if not multi_install_guides:
-                chunkizeLearningPath(ig_rel_url, title, keywords)
+def reconcile_learn_sources(discover=True):
+    """Omit retired/unpublished rows, retaining curated metadata for live pages."""
+    global all_sources, known_source_urls
+    retained = []
+    for source in all_sources:
+        url = source["url"]
+        if is_learn_url(url) and not is_public_learn_url(url) and not learn_sources.has_page(url):
+            print(f"[LEARN OMITTED SOURCE] Missing or unpublished in snapshot: {url}")
+        else:
+            retained.append(source)
+    all_sources = retained
+    known_source_urls = {source["url"] for source in all_sources}
+    if discover:
+        discover_learn_sources()
 
 
-def createLearningPathChunks(emit_chunks=True):
-    # Find all categories to iterate over
-    learn_url = "https://learn.arm.com/"
-    response = http_session.get(learn_url, timeout=60)
-    soup = BeautifulSoup(response.text, "html.parser")
-
-    # Process Install Guides separately (directly from /install-guides page)
-    processLearningPath("/install-guides", "Install Guide", emit_chunks=emit_chunks)
-
-    # Find category links - main-topic-card elements are now wrapped in <a> tags
-    # Look for <a> tags that contain main-topic-card divs
-    for a_tag in soup.find_all("a", href=True):
-        card = a_tag.find(class_="main-topic-card")
-        if card:
-            cat_rel_path = a_tag.get("href")
-            if cat_rel_path is None or cat_rel_path.startswith("http"):
-                continue
-            # Skip non-learning-path links (like /tag/ml/ or install guides button)
-            if not cat_rel_path.startswith("/learning-paths/"):
-                continue
-
-            cat_response = http_session.get(
-                learn_url.rstrip("/") + cat_rel_path, timeout=60
-            )
-            cat_soup = BeautifulSoup(cat_response.text, "html.parser")
-            for lp_card in cat_soup.find_all(class_="path-card"):
-                lp_link = lp_card.get("link")
-                if lp_link is None:
-                    continue
-                lp_url = learn_url.rstrip("/") + lp_link
-                # Chunking step
-                processLearningPath(lp_url, "Learning Path", emit_chunks=emit_chunks)
+def create_learn_chunks(source_url, source_name, doc_type, keywords_value):
+    keywords = parse_keywords(keywords_value, source_name)
+    chunks = []
+    manifest = learn_sources.learning_path_pages(source_url)
+    for document in learn_sources.documents(source_url):
+        for payload in chunk_parsed_document(
+            document, doc_type=doc_type or "Documentation", keywords=keywords
+        ):
+            context = payload["document_context"]
+            if (
+                manifest
+                and context["url"] in manifest
+                and context.get("parent_page_url") == manifest[0]
+            ):
+                context["learning_path_pages"] = manifest
+            chunk = chunk_from_payload(payload, keywords)
+            chunk.filter_metadata["platform"] = learn_sources.platform_tags(context["url"])
+            chunks.append(chunk)
+    return chunks
 
 
 def readInCSV(csv_file):
@@ -707,6 +456,7 @@ def readInCSV(csv_file):
         "site_names": [],
         "license_types": [],
         "transcript_urls": [],
+        "metadata_overrides": [],
     }
 
     if not os.path.exists(csv_file):
@@ -714,6 +464,7 @@ def readInCSV(csv_file):
 
     with open(csv_file, "r", newline="", encoding="utf-8") as file:
         reader = csv.DictReader(file)
+        validate_metadata_columns(reader.fieldnames or [], str(csv_file))
         for row in reader:
             csv_dict["urls"].append(normalize_source_url(row.get("URL", "")))
             csv_dict["focus"].append(row.get("Keywords", ""))
@@ -723,36 +474,11 @@ def readInCSV(csv_file):
             csv_dict["transcript_urls"].append(
                 (row.get("Transcript Source URL", "") or "").strip()
             )
+            csv_dict["metadata_overrides"].append(
+                read_metadata_overrides(row, csv_dict["urls"][-1])
+            )
 
     return csv_dict, len(csv_dict["urls"])
-
-
-def getMarkdownGitHubURLsFromPage(url):
-    GH_urls = []
-    SITE_urls = []
-
-    fetch_url = source_to_fetch_url(url)
-    if fetch_url != normalize_source_url(url):
-        SITE_urls.append(normalize_source_url(url))
-        GH_urls.append(fetch_url)
-    else:
-        print("url doesnt match expected format. Check function and try again.")
-        print("URL: ", url)
-
-    return GH_urls, SITE_urls
-
-
-def URLIsValidCheck(url):
-    try:
-        response = http_session.get(url, timeout=60)
-        response.raise_for_status()  # Ensure we got a valid response
-        return True
-    except requests.exceptions.HTTPError as http_err:
-        print(f"HTTP error occurred: {http_err}")
-        with open("info/errors.csv", "a", newline="") as csvfile:
-            csv_writer = csv.writer(csvfile)
-            csv_writer.writerow([url, str(http_err)])
-        return False
 
 
 def fetch_with_logging(url):
@@ -774,52 +500,9 @@ def fetch_with_logging(url):
         return None
 
 
-def obtainMarkdownContentFromGitHubMDFile(gh_url):
-    response = http_session.get(gh_url, timeout=60)
-    response.raise_for_status()  # Ensure we got a valid response
-    md_content = response.text
-
-    return md_content
-
-
-def obtainTextSnippets__Markdown(
-    content, min_words=300, max_words=500, min_final_words=200
-):
-    """Backward-compatible wrapper that now uses structured chunking."""
-    if not content or not content.strip():
-        return []
-    parsed_document = parse_document_content(
-        source_url="https://example.com",
-        resolved_url="https://example.com/doc.md",
-        response_content=content.encode("utf-8"),
-        content_type="text/markdown",
-        fallback_title="Document",
-    )
-    chunks = chunk_parsed_document(
-        parsed_document,
-        doc_type="Markdown",
-        keywords=[],
-        min_tokens=min_words,
-        max_tokens=max_words,
-        overlap_tokens=max(0, min_final_words // 4),
-    )
-    return [chunk["content"] for chunk in chunks]
-
-
 def chunk_from_payload(payload, keywords, **overrides):
     """Serialize shared chunker output without repeating its metadata field list."""
     return Chunk(uuid=str(uuid.uuid4()), keywords=keywords, **(payload | overrides))
-
-
-def printChunks(chunks):
-    for chunk_dict in chunks:
-        print("=" * 100)
-        print("Title:", chunk_dict["title"])
-        print("Keywords:", chunk_dict["keywords"])
-        print("URL:", chunk_dict["url"])
-        print("Unique ID:", chunk_dict["uuid"])
-        print("Content:", chunk_dict["content"])
-        print("=" * 100)
 
 
 def parse_keywords(keywords_value, title=""):
@@ -859,6 +542,11 @@ def create_transcript_chunks(
     ``source_url`` as the user-facing link so retrieval still points users at
     the original content.
     """
+    if is_learn_url(transcript_url):
+        chunks = create_learn_chunks(transcript_url, source_name, doc_type, keywords_value)
+        for chunk in chunks:
+            chunk.url = normalize_source_url(source_url)
+        return chunks
     normalized_source_url = normalize_source_url(source_url)
     fetch_url = source_to_fetch_url(normalize_source_url(transcript_url))
     response = fetch_with_logging(fetch_url)
@@ -901,8 +589,28 @@ def create_transcript_chunks(
 
 
 def create_chunks_for_source(
+    source_url, source_name, doc_type, keywords_value, transcript_url="",
+    metadata_overrides=None,
+):
+    """Apply validated source tags to every parsed chunk, keeping source identity."""
+    overrides = validate_metadata_overrides(metadata_overrides, source_url)
+    defaults = source_metadata_defaults(doc_type)
+    chunks = _create_source_chunks(
+        source_url, source_name, doc_type, keywords_value, transcript_url
+    )
+    for chunk in chunks:
+        chunk.filter_metadata = {
+            name: list(tags) for name, tags in
+            (defaults | chunk.filter_metadata | overrides).items()
+        }
+    return chunks
+
+
+def _create_source_chunks(
     source_url, source_name, doc_type, keywords_value, transcript_url=""
 ):
+    source_url = normalize_source_url(source_url)
+    transcript_url = normalize_source_url(transcript_url)
     # When a transcript source is provided, chunk that document instead of
     # fetching the primary URL (which may be a video player or other non-text page),
     # while keeping the primary URL as the user-facing link for retrieval.
@@ -910,6 +618,8 @@ def create_chunks_for_source(
         return create_transcript_chunks(
             source_url, transcript_url, source_name, doc_type, keywords_value
         )
+    if is_learn_url(source_url):
+        return create_learn_chunks(source_url, source_name, doc_type, keywords_value)
     if doc_type == "Ecosystem Dashboard":
         return create_ecosystem_dashboard_chunk(source_url, keywords_value)
     if is_arm_developer_documentation_url(source_url):
@@ -917,38 +627,28 @@ def create_chunks_for_source(
             source_url, source_name, doc_type, keywords_value
         )
 
-    normalized_source_url = normalize_source_url(source_url)
-    fetch_url = source_to_fetch_url(normalized_source_url)
+    fetch_url = source_to_fetch_url(source_url)
     response = fetch_with_logging(fetch_url)
     if response is None:
-        print(f"Fetch failed for {normalized_source_url}: {fetch_url}")
+        print(f"Fetch failed for {source_url}: {fetch_url}")
         return []
 
-    sources_to_parse = [(normalized_source_url, response)]
-    for step_url in learn_learning_path_step_urls(
-        normalized_source_url, response.content
-    ):
-        step_response = fetch_with_logging(source_to_fetch_url(step_url))
-        if step_response is not None:
-            sources_to_parse.append((step_url, step_response))
-
     keywords = parse_keywords(keywords_value, source_name)
-    chunks = []
-    for display_url, source_response in sources_to_parse:
-        parsed_document = parse_document_content(
-            source_url=display_url,
-            resolved_url=source_response.url,
-            response_content=source_response.content,
-            content_type=source_response.headers.get("content-type", ""),
-            fallback_title=source_name,
-        )
-        if log_no_parsed_sections(parsed_document, display_url, source_name):
-            continue
+    parsed_document = parse_document_content(
+        source_url=source_url,
+        resolved_url=response.url,
+        response_content=response.content,
+        content_type=response.headers.get("content-type", ""),
+        fallback_title=source_name,
+    )
+    if log_no_parsed_sections(parsed_document, source_url, source_name):
+        return []
+    return [
+        chunk_from_payload(payload, keywords)
         for payload in chunk_parsed_document(
             parsed_document, doc_type=doc_type or "Documentation", keywords=keywords
-        ):
-            chunks.append(chunk_from_payload(payload, keywords))
-    return chunks
+        )
+    ]
 
 
 def _arm_topic_links(topic):
@@ -1067,7 +767,6 @@ def chunkSaveAndTrack(url, chunk):
 
     # Record chunk
     recordChunk()
-    print(f"{file_name} === {chunk.title}")
 
 
 def prepare_intrinsic_chunks():
@@ -1076,6 +775,46 @@ def prepare_intrinsic_chunks():
     for path in sorted(directory.glob("*.yaml")):
         chunk = prepare_intrinsic_chunk(yaml.safe_load(path.read_text()))
         path.write_text(yaml.safe_dump(chunk, sort_keys=False))
+
+
+def resolve_learn_metadata(assignments):
+    """Resolve explicit fields by canonical source scope, before replacing outputs."""
+    scopes = {}
+    for url, scope, overrides in assignments:
+        fields = scopes.setdefault(scope, {})
+        for name, tags in (overrides or {}).items():
+            if tags is None:  # Blank inherits; an explicit [] remains an assignment.
+                continue
+            if name in fields and set(fields[name][1]) != set(tags):
+                raise ValueError(
+                    f"Conflicting {name} tags for overlapping Learn source: "
+                    f"{fields[name][0]} and {url}"
+                )
+            fields[name] = (url, tags)
+
+    pages = {}
+    for scope, fields in scopes.items():
+        for page in scope:
+            for name, (url, tags) in fields.items():
+                pages.setdefault(page, {}).setdefault(name, []).append((scope, url, tags))
+    resolved = {}
+    for page, fields in pages.items():
+        resolved[page] = {}
+        for name, candidates in fields.items():
+            # A proper subset is a more specific configured resource. Use source
+            # membership, not URL prefixes: Hugo aliases can change URL ancestry.
+            owners = [candidate for candidate in candidates if not any(
+                other[0] < candidate[0] for other in candidates
+            )]
+            _, url, tags = owners[0]
+            for _, other_url, other_tags in owners[1:]:
+                if set(tags) != set(other_tags):
+                    raise ValueError(
+                        f"Conflicting {name} tags for overlapping Learn source: "
+                        f"{url} and {other_url}"
+                    )
+            resolved[page][name] = list(tags)
+    return resolved
 
 
 def main():
@@ -1102,12 +841,40 @@ def main():
     load_existing_sources(sources_file)
 
     # 0) Obtain full database information:
-    # a) Learning Paths & Install Guides
-    if not skip_discovery:
-        createLearningPathChunks(emit_chunks=False)
+    # a) All Learn content, including courses and Insights
+    reconcile_learn_sources(discover=not skip_discovery)
 
     # b) Validate and reconcile the dashboard before writing any source changes.
     reconcile_ecosystem_sources(discover=not skip_discovery)
+    # Validate Learn sources before modifying the CSV or deleting old chunks.
+    # This also applies to SKIP_DISCOVERY and explicit transcript sources.
+    validated_brief_chunks = {}
+    learn_metadata_assignments = []
+    for source in all_sources:
+        url = normalize_source_url(
+            source.get("transcript_source_url")
+        ) or normalize_source_url(source["url"])
+        if is_learn_url(url):
+            documents = learn_sources.documents(url)
+            scope = {public_url(document.source_url) for document in documents}
+            if not is_public_learn_url(url):
+                # Include bodyless roots: they still own a broader source scope.
+                scope.update(page.url for page in learn_sources.repository_for_url(url).selected_pages(url))
+            learn_metadata_assignments.append((
+                source["url"], frozenset(scope), source.get("metadata_overrides"),
+            ))
+        elif is_agi_product_brief(url):
+            # This adapter rejects unfamiliar table layouts. Validate before
+            # replacing outputs, and reuse the result from this exact download.
+            chunks = create_chunks_for_source(
+                source["url"], source["display_name"], source["site_name"],
+                source["keywords"], source.get("transcript_source_url", ""),
+                metadata_overrides=source.get("metadata_overrides"),
+            )
+            if not chunks:
+                raise ValueError(f"Cannot acquire Arm AGI CPU product brief: {url}")
+            validated_brief_chunks[(normalize_source_url(source["url"]), url)] = chunks
+    learn_metadata = resolve_learn_metadata(learn_metadata_assignments)
     save_sources_csv(sources_file)
 
     # 0) Initialize files
@@ -1124,11 +891,23 @@ def main():
             ["URL", "Date", "Number of Words", "Number of Chunks", "Chunk IDs"]
         )
 
-    # c) Intrinsics
-    # createIntrinsicsDatabaseChunks()
-
     # 1) Get URLs and details from CSV
     csv_dict, csv_length = readInCSV(sources_file)
+
+    learn_chunks = {}
+    coverage = dict.fromkeys(METADATA_COLUMNS.values(), 0)
+    metadata_gaps = {}
+    chunk_count = 0
+
+    def save_chunk(url, chunk):
+        nonlocal chunk_count
+        chunkSaveAndTrack(url, chunk)
+        chunk_count += 1
+        for field in coverage:
+            if chunk.filter_metadata.get(field):
+                coverage[field] += 1
+            else:
+                metadata_gaps.setdefault(url, set()).add(field)
 
     print(f"Starting to loop over CSV file {sources_file} ......")
     for i in range(csv_length):
@@ -1137,16 +916,46 @@ def main():
         doc_type = csv_dict["site_names"][i]
         keywords_value = csv_dict["focus"][i]
         transcript_url = csv_dict["transcript_urls"][i]
+        effective_url = normalize_source_url(transcript_url) or url
+        learn_source = is_learn_url(effective_url)
 
-        for chunk in create_chunks_for_source(
-            url, source_name, doc_type, keywords_value, transcript_url
-        ):
-            chunkSaveAndTrack(url, chunk)
+        chunks = validated_brief_chunks.get((url, effective_url))
+        if chunks is None:
+            chunks = create_chunks_for_source(
+                url, source_name, doc_type, keywords_value, transcript_url,
+                metadata_overrides=csv_dict["metadata_overrides"][i],
+            )
+        print(f"[SOURCE CHUNKS] {url}: {len(chunks)}", flush=True)
+        for chunk in chunks:
+            if learn_source:
+                # Transcript display links may be primary video URLs; the
+                # document context retains the canonical Learn page identity.
+                page = public_url(chunk.context_metadata["document_context"]["url"])
+                chunk.filter_metadata.update({
+                    name: list(tags) for name, tags in learn_metadata.get(page, {}).items()
+                })
+                # A parent guide and an explicitly listed child may overlap.
+                identity = (chunk.url, chunk.resolved_url, chunk.content)
+                if identity in learn_chunks:
+                    _, existing = learn_chunks[identity]
+                    keywords = dict.fromkeys(
+                        parse_keywords(existing.keywords) + parse_keywords(chunk.keywords)
+                    )
+                    existing.keywords = existing.formatKeywords(keywords)
+                    continue
+                learn_chunks[identity] = (url, chunk)
+            else:
+                save_chunk(url, chunk)
 
-    # Save updated sources CSV with all discovered sources
-    save_sources_csv(sources_file)
+    # Emit only after all overlapping rows have contributed their keywords.
+    for url, chunk in learn_chunks.values():
+        save_chunk(url, chunk)
+
     print("\n=== Source tracking complete ===")
     print(f"Total sources in {sources_file}: {len(all_sources)}")
+    for url, fields in sorted(metadata_gaps.items()):
+        print(f"[METADATA GAP] {url}: {', '.join(sorted(fields))}; verify tags or leave unknown/inapplicable fields untagged")
+    print(f"[METADATA COVERAGE] {chunk_count} source chunks (before vector splitting; excludes copied intrinsics): {coverage}")
 
 
 if __name__ == "__main__":

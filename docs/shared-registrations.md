@@ -25,6 +25,10 @@ existing `{"result": [...]}` output envelope. Registration does not invoke the
 handler. Additional tools, resources, and prompts can use distinct names and
 URIs on the same server.
 
+The local server passes `search_options=True` to expose its handler's annotated
+`filters`, `k`, and `scope` parameters. FastMCP uses that signature to validate
+requests and generate the tool schema.
+
 The local image copies the module to `/app/arm_mcp_definitions/`. Another server
 can copy the same directory from a pinned repository revision; no separately
 published package is required.

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import ast
+import csv
 import json
 import os
 import re
@@ -99,6 +100,111 @@ BENCHMARK_SCRIPT = next(
 BENCHMARK_IMAGE_ID = "sha256:" + "a" * 64
 BENCHMARK_GENERATOR = "ghcr.io/arm/mcp-embedding-generator@sha256:" + "b" * 64
 BENCHMARK_CANDIDATE = "ghcr.io/arm/mcp-embedding-vectorstore@sha256:" + "c" * 64
+
+
+@pytest.mark.parametrize("change", [
+    "none", "drop-columns", "change-tag", "clear-to-blank", "drop-source",
+    "collapse-duplicates", "merge-duplicates", "lose-duplicate-tag",
+    "drop-untagged", "drop-duplicates", "drop-many",
+])
+def test_promotion_preserves_source_metadata(tmp_path, change):
+    """A bad artifact must fail before replacing the reviewed source CSV."""
+    source_dir = tmp_path / "embedding-generation"
+    source_dir.mkdir()
+    columns = ["Site Name", "License Type", "Display Name", "URL", "Keywords",
+               "Transcript Source URL", "Doc Type", "Product", "Platform"]
+    row = ["Guide", "MIT", "Example", "https://example.com/", "", "", "guide", "[]", "linux"]
+    removed = change in {"drop-source", "drop-untagged", "drop-duplicates", "drop-many"}
+    if change == "drop-untagged":
+        row[-3:] = ["", "", ""]
+    elif removed:
+        row[3] = "https://example.com/?a=1&b=<tag>"
+        row[-1] = '["linux","windows"]'
+    if change in {"merge-duplicates", "lose-duplicate-tag"}:
+        row[-2] = ""
+    original = source_dir / "vector-db-sources.csv"
+    with original.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+        writer.writerow(row)
+        if change in {"collapse-duplicates", "drop-duplicates"}:
+            writer.writerow(row)
+        elif change in {"merge-duplicates", "lose-duplicate-tag"}:
+            writer.writerow(row[:6] + ["", "[]", ""])
+        elif change == "drop-many":
+            for index in range(1000):
+                writer.writerow(row[:3] + [f"https://example.com/{index}"] + row[4:])
+    original_bytes = original.read_bytes()
+    artifact = tmp_path / "artifact.csv"
+    if change == "drop-columns":
+        columns, row = columns[:6], row[:6]
+    elif change == "change-tag":
+        row[-1] = "windows"
+    elif change == "clear-to-blank":
+        row[-2] = ""
+    elif change == "merge-duplicates":
+        row[-2] = "[]"
+    with artifact.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(columns)
+        if not removed:
+            writer.writerow(row)
+        if change == "none":
+            writer.writerow(["Guide", "MIT", "Discovered", "https://example.com/new", "", "", "", "", ""])
+    for name in ("validate-source-metadata.py", "source_metadata.py"):
+        script = REPOSITORY / "embedding-generation/acquisition" / name
+        target = source_dir / "acquisition" / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(script.read_bytes())
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\ncase "$1" in\n'
+        '  create) echo fixture-container;;\n'
+        '  cp) cp "$GENERATED_CSV" "$3";;\n'
+        '  pull|rm) :;;\n  *) exit 9;;\nesac\n'
+    )
+    docker.chmod(0o755)
+    restore = next(step for step in BENCHMARK_WORKFLOW["jobs"]["propose-mcp-embedding-pin"]["steps"]
+                   if step["name"] == "Restore generated sources CSV from chunk artifact")
+    result = subprocess.run(
+        ["bash", "-c", restore["run"]], cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+             "GENERATED_CSV": str(artifact), "RUNNER_TEMP": str(tmp_path),
+             "CHUNK_REFERENCE": "example/chunks@sha256:" + "a" * 64},
+        capture_output=True, text=True,
+    )
+    if removed or change in {"none", "collapse-duplicates", "merge-duplicates"}:
+        assert result.returncode == 0, result.stderr
+        assert original.read_bytes() == artifact.read_bytes()
+        report = (tmp_path / "removed-source-tags.md").read_text()
+        if removed and change != "drop-untagged":
+            assert f"Removed source: {row[3]}" in result.stdout
+            assert report.count("https://example.com/?a=1&amp;b=&lt;tag&gt;") == 1
+            assert 'doc_type=["guide"]' in report
+            assert 'product=[]' in report
+            assert 'platform=["linux", "windows"]' in report
+            if change == "drop-many":
+                assert len(report) < 13000
+                assert "CSV diff" in report
+        else:
+            assert report == ""
+        # Exercise the workflow's body assembly without opening a GitHub PR.
+        scripts = tmp_path / ".github/scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "propose-pin-pr.sh").write_text('printf "%s" "$PR_BODY" > "$CAPTURED_PR_BODY"\n')
+        body_file = tmp_path / "pr-body.md"
+        proposal = next(step for step in BENCHMARK_WORKFLOW["jobs"]["propose-mcp-embedding-pin"]["steps"]
+                        if step["name"] == "Propose embedding pin for review")
+        subprocess.run(
+            ["bash", "-euc", proposal["run"]], cwd=tmp_path, check=True,
+            env={**os.environ, "PR_BODY": "Promotion details.", "RUNNER_TEMP": str(tmp_path),
+                 "CAPTURED_PR_BODY": str(body_file)},
+        )
+        assert body_file.read_text().strip() == ("Promotion details.\n\n" + report).strip()
+    else:
+        assert result.returncode != 0, "Promotion accepted metadata loss"
+        assert original.read_bytes() == original_bytes
+        assert not (tmp_path / "removed-source-tags.md").exists()
 
 
 def test_docker_base_images_match_manifest() -> None:
@@ -1269,15 +1375,17 @@ def test_toolchain_input_changes_rebuild_and_propose_pin() -> None:
         ".python-version",
         "Dockerfile.toolchain",
         "acquire-model.py",
-        "document_chunking.py",
-        "ecosystem_dashboard.py",
         "embedding-model.lock.json",
-        "generate-chunks.py",
-        "local_vectorstore_creation.py",
         "pyproject.toml",
         "uv.lock",
     ):
         assert f"embedding-generation/{source}" in workflow_triggers
+    for source in (
+        "acquisition/",
+        "local_vectorstore_creation.py",
+    ):
+        assert f"embedding-generation/{source}" not in workflow_triggers
+        assert source not in TOOLCHAIN_DOCKERFILE
     assert "propose-toolchain-pin:" in TOOLCHAIN_WORKFLOW
     assert "update-embedding-toolchain-pin.py" in TOOLCHAIN_WORKFLOW
     assert "automation/pin-embedding-generator" in TOOLCHAIN_WORKFLOW
@@ -1290,6 +1398,43 @@ def test_toolchain_input_changes_rebuild_and_propose_pin() -> None:
     assert "subject-name: ${{ env.IMAGE }}" in TOOLCHAIN_WORKFLOW
     assert "subject-digest: ${{ steps.publish.outputs.digest }}" in TOOLCHAIN_WORKFLOW
     assert "push-to-registry: true" in TOOLCHAIN_WORKFLOW
+
+
+def test_generation_stages_use_checkout_scripts_with_pinned_toolchain() -> None:
+    generation = REPOSITORY / "embedding-generation"
+    acquisition = (generation / "Dockerfile.acquire").read_text()
+    intrinsics = (generation / "Dockerfile.intrinsics").read_text()
+    vectorstore = (generation / "Dockerfile.vectorstore").read_text()
+    dockerignore = (generation / ".dockerignore").read_text()
+    for stage, source, destination in (
+        (acquisition, "acquisition/", "/embedding-data/acquisition/"),
+        (intrinsics, "acquisition/", "/refresh/acquisition/"),
+        (vectorstore, "local_vectorstore_creation.py", "/embedding-data/"),
+    ):
+        assert "FROM toolchain AS " in stage
+        assert f"!{source}" in dockerignore.splitlines()
+        assert (generation / source).exists()
+        assert f"COPY {source} {destination}" in stage.splitlines()
+        assert stage.index("COPY ") < stage.index("RUN ")
+    assert "!acquisition/**" in dockerignore.splitlines()
+    intrinsic_ignore = (generation / "Dockerfile.intrinsics.dockerignore").read_text().splitlines()
+    assert {"!acquisition/", "!acquisition/**"} <= set(intrinsic_ignore)
+    assert (generation / "acquisition/intrinsic_catalog.py").is_file()
+    assert "python acquisition/intrinsic_catalog.py " in intrinsics
+    for script in ("generate-chunks.py", "validate-source-metadata.py"):
+        assert (generation / "acquisition" / script).is_file()
+        assert f"python /embedding-data/acquisition/{script} " in acquisition
+    assert "RUN --network=none" in vectorstore
+    assert "          network: none\n" in EMBEDDING_WORKFLOW
+    assert (
+        "toolchain=docker-image://${{ steps.inputs.outputs.generator_image }}"
+        in EMBEDDING_WORKFLOW
+    )
+    assert (
+        "toolchain=docker-image://${{ "
+        "needs.acquire-and-publish-chunks.outputs.generator-image }}"
+        in EMBEDDING_WORKFLOW
+    )
 
 
 def test_embedding_toolchain_uses_fixed_python_version() -> None:

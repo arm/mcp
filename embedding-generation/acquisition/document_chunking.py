@@ -18,6 +18,8 @@ from zipfile import BadZipFile, ZipFile
 from bs4 import BeautifulSoup
 from pypdf import PdfReader
 
+from agi_product_brief import extract_agi_product_brief, is_agi_product_brief
+
 TOKEN_PATTERN = re.compile(r"\w+|[^\w\s]", re.UNICODE)
 WORD_PATTERN = re.compile(r"\S+")
 SENTENCE_SPLIT_PATTERN = re.compile(r"(?<=[.!?])\s+")
@@ -63,6 +65,11 @@ ARM_DEVELOPER_HOST = "developer.arm.com"
 _INTRINSIC_URL = "/instruction-sets/intrinsics/#q="
 _GENERIC_KEYWORDS = {"intrinsic", "sse", "avx", "streaming simd extension"}
 _ISAS = {"neon": "Neon", "sve": "SVE", "sve2": "SVE2"}
+_INTRINSIC_PLATFORMS = {
+    "neon": ("neon",), "sve": ("sve",), "sve2": ("sve2",),
+    "sme": ("sme",), "sme2": ("sme2",), "sme and sme2": ("sme", "sme2"),
+    "helium": ("helium",), "mve": ("helium",),
+}
 
 
 def is_intrinsic_chunk(chunk: dict) -> bool:
@@ -75,8 +82,8 @@ def normalize_intrinsic_chunk(chunk: dict) -> dict:
         return chunk
     name = chunk["url"].split("#q=", 1)[1]
     text = chunk["content"]
-    match = re.search(r"part of the (\S+) instruction set architecture", text, re.I)
-    isa = _ISAS.get(match.group(1).lower(), match.group(1)) if match else ""
+    match = re.search(r"part of the (.+?) instruction set architecture", text, re.I)
+    isa = _ISAS.get(match.group(1).lower(), match.group(1)) if match else str(chunk.get("product") or "")
     keywords = ", ".join(
         term.strip() for term in str(chunk.get("keywords") or "").split(",")
         if term.strip() and term.strip().lower() not in _GENERIC_KEYWORDS
@@ -94,10 +101,11 @@ def intrinsic_type_description(raw: str) -> str:
         return raw.strip()
     base = re.sub(r"\b(?:const|volatile|restrict|__restrict)\b", "", raw).replace("*", "").strip()
     labels = {"uint": "unsigned integer", "int": "signed integer", "float": "floating point",
-              "poly": "polynomial", "bfloat": "brain floating point"}
-    fixed = re.fullmatch(r"(u?int|float|poly|bfloat)(\d+)((?:x\d+)*)_t", base)
-    scalable = re.fullmatch(r"sv(u?int|float|bfloat)(\d+)(?:x(\d+))?_t", base)
-    description = {"svbool_t": "scalable predicate mask", "bool": "boolean scalar",
+              "poly": "polynomial", "bfloat": "brain floating point", "mfloat": "modal floating point"}
+    fixed = re.fullmatch(r"(u?int|float|poly|bfloat|mfloat)(\d+)((?:x\d+)*)_t", base)
+    scalable = re.fullmatch(r"sv(u?int|float|bfloat|mfloat)(\d+)(?:x(\d+))?_t", base)
+    description = {"svbool_t": "scalable predicate mask", "mve_pred16_t": "16-bit MVE predicate mask",
+                   "svcount_t": "scalable predicate-as-counter", "bool": "boolean scalar",
                    "int": "signed integer scalar",
                    "enum svpattern": "predicate pattern selecting active elements",
                    "enum svprfop": "prefetch operation selecting access type, cache level and retention policy",
@@ -124,7 +132,7 @@ def intrinsic_type_description(raw: str) -> str:
 def intrinsic_embedding_text(record: dict) -> str:
     """Format detailed source text; preserve full text for responses."""
     text, name = record["original_text"], record["heading"]
-    isa_match = re.search(r"is part of the (\S+) instruction set", text)
+    isa_match = re.search(r"is part of the (.+?) instruction set", text)
     isa = isa_match.group(1) if isa_match else record["product"]
     signature_match = re.search(r"follows:\s*`([^`]+)`", text)
     if not signature_match:
@@ -153,7 +161,7 @@ def intrinsic_embedding_text(record: dict) -> str:
             lines.append(sentence)
     lines.append("Returns: " + intrinsic_type_description(result_type.strip()) + ".")
     predicate_bits = sorted({int(bits) for bits in re.findall(r"(?:_|\[)b(8|16|32|64)(?=$|_|\]|\[)", name)})
-    if isa.lower().startswith("sve") and predicate_bits:
+    if {"sve", "sve2"} & set(re.findall(r"[a-z0-9]+", isa.lower())) and predicate_bits:
         lines.append(f"Predicate controls {predicate_bits[0]}-bit lanes.")
     counted_bits = sorted({int(bits) for bits in re.findall(
         r"number of (8|16|32|64)[- ]bit (?:data )?elements", description + " " + operation, re.I)})
@@ -175,6 +183,22 @@ def prepare_intrinsic_chunk(chunk: dict) -> dict:
     if not is_intrinsic_chunk(chunk):
         return chunk
     normalized = normalize_intrinsic_chunk(chunk)
+    # Use exact catalog families, not incidental ISA mentions or OS assumptions.
+    platforms = list(dict.fromkeys(
+        tag for family in normalized["product"].split("/")
+        for tag in _INTRINSIC_PLATFORMS.get(family.strip().casefold(), ())
+    ))
+    # Public categories must not replace the ISA/type used by intrinsic ranking.
+    normalized["filter_metadata"] = {
+        "doc_type": ["reference"], "product": ["arm"],
+        **({"platform": platforms} if platforms else {}),
+        **normalized.get("filter_metadata", {}),
+    }
+    context = normalized.get("document_context", {})
+    normalized["document_context"] = {
+        "format": 1, "url": normalized["url"],
+        "chunk_index": context.get("chunk_index", 0), "chunk_count": context.get("chunk_count", 1),
+    }
     normalized.pop("embedding_texts", None)
     record = {**normalized, "original_text": normalized["content"]}
     return {**normalized, "embedding_text": intrinsic_embedding_text(record)}
@@ -212,6 +236,8 @@ class ParsedDocument:
     version: str = ""
     platform: str = ""
     edition: str = ""
+    # A separately expandable unit within a source page, such as an Insights FAQ.
+    context_url: str = ""
 
 
 def normalize_source_url(url: str) -> str:
@@ -232,34 +258,13 @@ def is_learn_learning_path_url(url: str) -> bool:
     )
 
 
-def learn_learning_path_step_urls(source_url: str, html: str | bytes) -> list[str]:
-    source_url = normalize_source_url(source_url)
-    if not is_learn_learning_path_url(source_url):
-        return []
-
-    source = urlparse(source_url)
-    source_path = source.path.rstrip("/") + "/"
-    soup = BeautifulSoup(html, "html.parser")
-    step_urls: list[str] = []
-    seen: set[str] = set()
-
-    for link in soup.find_all("a", href=True):
-        candidate = normalize_source_url(urljoin(source_url, link.get("href", "")))
-        parsed = urlparse(candidate)
-        if (
-            parsed.scheme not in {"http", "https"}
-            or parsed.netloc.lower() != "learn.arm.com"
-        ):
-            continue
-        path = parsed.path.rstrip("/") + "/"
-        if path == source_path or not path.startswith(source_path):
-            continue
-        step_url = urlunparse((parsed.scheme, parsed.netloc, path, "", "", ""))
-        if step_url not in seen:
-            seen.add(step_url)
-            step_urls.append(step_url)
-
-    return step_urls
+def learn_learning_path_root_url(source_url: str) -> str | None:
+    parsed = urlparse(normalize_source_url(source_url))
+    segments = parsed.path.strip("/").split("/")
+    if not is_learn_learning_path_url(source_url) or len(segments) < 3:
+        return None
+    return urlunparse((parsed.scheme, parsed.netloc.lower(),
+                       "/" + "/".join(segments[:3]) + "/", "", "", ""))
 
 
 def is_arm_developer_documentation_url(url: str) -> bool:
@@ -354,6 +359,21 @@ def clean_text(text: str) -> str:
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+FENCED_CODE = re.compile(
+    r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[ \t]*(?=\n|$)", re.M | re.S
+)
+
+
+def clean_chunk_text(text: str) -> str:
+    """Normalize prose while preserving whitespace within fenced examples."""
+    parts, start = [], 0
+    for match in FENCED_CODE.finditer(text):
+        parts.extend((clean_text(text[start:match.start()]), match[0]))
+        start = match.end()
+    parts.append(clean_text(text[start:]))
+    return "\n\n".join(part for part in parts if part)
 
 
 def tokenize_link_text(text: str) -> list[str]:
@@ -583,7 +603,8 @@ def _should_skip_html_tag(tag) -> bool:
 
 
 def parse_html(
-    html: str, source_url: str, resolved_url: str, fallback_title: str
+    html: str, source_url: str, resolved_url: str, fallback_title: str,
+    *, use_heading_levels: bool = False,
 ) -> ParsedDocument:
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup.find_all(
@@ -613,6 +634,7 @@ def parse_html(
         title = clean_text(soup.title.get_text(" ", strip=True)) or title
 
     heading_stack: list[str] = []
+    heading_levels: list[int] = []
     heading_anchor_stack: list[Optional[str]] = []
     sections: list[Section] = []
     current_blocks: list[Block] = []
@@ -631,15 +653,27 @@ def parse_html(
     for tag in root.find_all(list(HTML_BLOCK_TAGS)):
         if _should_skip_html_tag(tag):
             continue
-        text = clean_text(tag.get_text("\n" if tag.name == "pre" else " ", strip=True))
+        if tag.name in {"pre", "code"}:
+            # Syntax highlighting may split a line across many spans. Concatenate
+            # their text without inserting separators or stripping indentation.
+            text = tag.get_text().strip("\n")
+        else:
+            text = clean_text(tag.get_text(" ", strip=True))
         if not text or is_boilerplate_line(text):
             continue
         if tag.name in HTML_HEADING_TAGS:
             flush_section()
             level = int(tag.name[1])
-            while len(heading_stack) >= level:
+            # Repository Markdown can begin at h3 or skip levels. Opt in to
+            # that hierarchy without changing other providers' HTML chunks.
+            while heading_stack and (
+                heading_levels[-1] >= level if use_heading_levels
+                else len(heading_stack) >= level
+            ):
+                heading_levels.pop()
                 heading_stack.pop()
                 heading_anchor_stack.pop()
+            heading_levels.append(level)
             heading_stack.append(text)
             heading_anchor_stack.append(clean_text(tag.get("id", "")) or None)
             if level == 1 and not first_h1_seen:
@@ -698,6 +732,17 @@ def parse_pdf(
     pdf_bytes: bytes, source_url: str, resolved_url: str, fallback_title: str
 ) -> ParsedDocument:
     reader = PdfReader(BytesIO(pdf_bytes))
+    if is_agi_product_brief(source_url) or is_agi_product_brief(resolved_url):
+        return ParsedDocument(
+            source_url=source_url,
+            resolved_url=resolved_url,
+            display_title=fallback_title,
+            content_type="pdf",
+            sections=[
+                Section(headings, [Block("paragraph", text)], f"page={number}")
+                for headings, text, number in extract_agi_product_brief(reader)
+            ],
+        )
     sections: list[Section] = []
     document_title = fallback_title
     for page_number, page in enumerate(reader.pages, start=1):
@@ -726,7 +771,7 @@ def parse_pdf(
                 continue
             blocks.append(Block("paragraph", paragraph))
         if blocks:
-            sections.append(Section(heading_path, blocks))
+            sections.append(Section(heading_path, blocks, f"page={page_number}"))
     if not sections:
         sections.append(Section([], [Block("paragraph", fallback_title)]))
     return ParsedDocument(
@@ -1055,7 +1100,7 @@ def parse_document_content(
     fallback_title: str,
 ) -> ParsedDocument:
     content_type = (content_type or "").lower()
-    if "pdf" in content_type or resolved_url.lower().endswith(".pdf"):
+    if "pdf" in content_type or urlparse(resolved_url).path.lower().endswith(".pdf"):
         return parse_pdf(response_content, source_url, resolved_url, fallback_title)
     # Raw GitHub-hosted PPTX files may be served as generic binary content; use
     # the resolved path before attempting to decode the file as UTF-8 text.
@@ -1126,15 +1171,26 @@ def merge_code_context(blocks: list[Block]) -> list[str]:
         else:
             merged.append(block.text)
         i += 1
-    return [clean_text(item) for item in merged if clean_text(item)]
+    return [clean_chunk_text(item) for item in merged if item.strip()]
 
 
 def split_text_recursively(text: str, max_tokens: int) -> list[str]:
-    text = clean_text(text)
+    text = clean_chunk_text(text)
     if not text:
         return []
     if estimate_tokens(text) <= max_tokens:
         return [text]
+    fences = list(FENCED_CODE.finditer(text))
+    if fences:
+        # Keep examples intact even when one exceeds the target chunk size.
+        # Splitting code by words destroys indentation and executable syntax.
+        parts, start = [], 0
+        for match in fences:
+            parts.extend(split_text_recursively(text[start:match.start()], max_tokens))
+            parts.append(match[0])
+            start = match.end()
+        parts.extend(split_text_recursively(text[start:], max_tokens))
+        return parts
     parts = [
         clean_text(part) for part in re.split(r"\n\s*\n", text) if clean_text(part)
     ]
@@ -1162,6 +1218,10 @@ def split_text_recursively(text: str, max_tokens: int) -> list[str]:
 
 
 def overlap_tail(text: str, overlap_tokens: int) -> str:
+    fences = list(FENCED_CODE.finditer(text))
+    if fences:
+        # Only overlap trailing prose; partial code would lose its fence/indent.
+        text = text[fences[-1].end():].strip()
     words = WORD_PATTERN.findall(text)
     if len(words) <= overlap_tokens:
         return text
@@ -1210,7 +1270,7 @@ def build_chunk_text(title: str, heading_path: list[str], body: str) -> str:
     heading_label = (
         " > ".join(normalized_heading_path) if normalized_heading_path else title
     )
-    return clean_text(
+    return clean_chunk_text(
         f"Document Title: {title}\nHeading Path: {heading_label}\n\n{body}"
     )
 
@@ -1285,4 +1345,22 @@ def chunk_parsed_document(
                     ),
                 }
             )
+    page_url = urlunparse(urlparse(parsed_document.source_url)._replace(fragment=""))
+    parent_page_url = learn_learning_path_root_url(page_url)
+    document_url = parsed_document.context_url or (
+        parsed_document.source_url if doc_type == "Intrinsic" else page_url
+    )
+    # Normalize the parent's stored identity while retaining original citation URLs.
+    if parent_page_url and urlparse(page_url).path.rstrip("/") == urlparse(parent_page_url).path.rstrip("/"):
+        document_url = parent_page_url
+    for index, chunk in enumerate(chunks):
+        chunk["document_context"] = {
+            "format": 1, "url": document_url,
+            "chunk_index": index, "chunk_count": len(chunks),
+            **({"parent_page_url": parent_page_url} if parent_page_url else {}),
+        }
+        if page_url != chunk["url"] and doc_type != "Intrinsic":
+            chunk["page_url"] = page_url
+        if parent_page_url and urlparse(parent_page_url).path.rstrip("/") != urlparse(page_url).path.rstrip("/"):
+            chunk["parent_page_url"] = parent_page_url
     return chunks

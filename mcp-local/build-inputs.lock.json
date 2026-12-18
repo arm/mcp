@@ -18,7 +18,7 @@
       "verification": "OCI manifest-list digest"
     },
     "embeddings": {
-      "reference": "ghcr.io/arm/mcp-embedding-vectorstore@sha256:499a52e27a8a171d48920b0d9902cde3b13274f3babccd6db060a28c01d63680",
+      "reference": "ghcr.io/arm/mcp-embedding-vectorstore@sha256:663ad26ed4a3c1e304cfaea8856a19c652858baa1a7b87d54341c1e1213cd03d",
       "architectures": [
         "arm64"
       ],
@@ -27,31 +27,31 @@
         "/embedding-data/metadata.json",
         "/embedding-data/usearch_index.bin"
       ],
-      "source_revision": "a7701957cc31671299e95afe57b0352fa36c920e",
+      "source_revision": "07fc9ca23b50b54806e0842abc372587aaece062",
       "model": {
         "model_id": "sentence-transformers/all-MiniLM-L6-v2",
         "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
       },
       "verification": "private GHCR OCI image-index digest",
-      "workflow_run": "41291842949"
+      "workflow_run": "47860370382"
     },
     "mcp_build_inputs": {
-      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:8587f10da108cb7320c0b11536e2d995afc34abe5a04da10c14758b55a26abc9",
+      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:ba13bb7048ae76bad399a9cbdfebc3cab1a33b2cca2aeb7acf3c2a3188fc0209",
       "architectures": [
         "amd64",
         "arm64"
       ],
       "manifests": {
-        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:4f8001c594c661936f6e20e8126f8914c7b4fb23aa70ef79c76a852d9a5e6c0f",
-        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:3dedb1fe495f2736aff381f5e1d9c2676cff89f7682e4b32bf1b354164148aa8"
+        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:e00eaba801fa145a0a62ac75910766ec635476785ba529cc7448771c221ac697",
+        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:67d176f45c301ef812cc41913327b96a0134eabc65658d19a62d8ff90cc58f5b"
       },
       "contents": [
         "/mcp-build-inputs/wheels/",
         "/mcp-build-inputs/debs/",
         "/mcp-build-inputs/metadata/"
       ],
-      "source_revision": "c08dc0609492c04dc0069285ed7ed368d6c15bad",
-      "workflow_run": "41733374531",
+      "source_revision": "a323d658e0ed9082050a9a9ca02635f310b3e54b",
+      "workflow_run": "47849602185",
       "verification": "private multi-architecture GHCR OCI image-index digest"
     }
   },

@@ -47,23 +47,43 @@ KNOWLEDGE_SEARCH_DESCRIPTION = (
     'this tool to provide additional context.'
 )
 
+SEARCH_OPTIONS_DESCRIPTION = (
+    ' Filters doc_type, product and platform narrow results before ranking; each accepts a string '
+    'or non-empty list. Values within a field use OR; different fields use AND. '
+    'Missing or explicitly cleared tags do not match. Use labels present in returned metadata; '
+    'older snapshots may use legacy labels. '
+    'Result fields doc_type, product and platform always return arrays, including legacy tags; '
+    'missing tags return []. Relax filters if needed evidence is missing. Start with the default chunks scope. When '
+    'more surrounding context from the matched pages is needed, use scope="page" after the user requests or '
+    'approves expansion. Page scope returns all stored chunks from those pages in order and can produce large '
+    'responses.'
+)
+
 SearchResults = list[dict[str, Any]]
-SearchHandler = Callable[[str, Optional[str]], SearchResults | Awaitable[SearchResults]]
+SearchHandler = Callable[..., SearchResults | Awaitable[SearchResults]]
 
 
-def register_capabilities(mcp: FastMCP, search_handler: SearchHandler) -> None:
+def register_capabilities(
+    mcp: FastMCP, search_handler: SearchHandler, *, search_options: bool = False,
+) -> None:
     """Add shared tools, resources and prompts without invoking the backend.
 
-    The handler receives (query, invocation_reason). It owns retrieval, logging,
-    and error policy, and may be synchronous or asynchronous. Further server-only
-    capabilities can be registered on the same FastMCP instance independently.
+    With search_options=True the handler supplies the annotated MCP signature
+    for filters, k and scope. Otherwise it receives (query, invocation_reason).
+    It owns retrieval, logging, and error policy and may be synchronous or asynchronous.
     """
-    @mcp.tool(description=KNOWLEDGE_SEARCH_DESCRIPTION)
-    def knowledge_base_search(
-        query: str, invocation_reason: Optional[str] = None
-    ) -> SearchResults:
-        # FastMCP runs sync tools in its worker pool and awaits any returned
-        # coroutine. Preserve that execution policy for both backend styles.
-        return search_handler(query, invocation_reason)
+    if search_options:
+        mcp.tool(
+            name="knowledge_base_search",
+            description=KNOWLEDGE_SEARCH_DESCRIPTION + SEARCH_OPTIONS_DESCRIPTION,
+        )(search_handler)
+    else:
+        @mcp.tool(description=KNOWLEDGE_SEARCH_DESCRIPTION)
+        def knowledge_base_search(
+            query: str, invocation_reason: Optional[str] = None
+        ) -> SearchResults:
+            # FastMCP runs sync tools in its worker pool and awaits any returned
+            # coroutine. Preserve that execution policy for both backend styles.
+            return search_handler(query, invocation_reason)
 
     register_skills(mcp)
