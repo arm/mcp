@@ -29,14 +29,5 @@ NAME_SYNONYMS_PATH = os.getenv("NAME_SYNONYMS_PATH") or os.path.join(
 MODEL_NAME = "all-MiniLM-L6-v2"
 MODEL_PATH = os.getenv("SENTENCE_TRANSFORMER_MODEL_PATH")
 
-# Docker architecture checking configuration
-TARGET_ARCHITECTURES = {'amd64', 'arm64'}
-TIMEOUT_SECONDS = 10
-
-# migrate-ease configuration
-MIGRATE_EASE_ROOT = "/app/migrate-ease"
-# Migrate-Ease scanners supported by this package. Five language wrappers are
-# installed: cpp, python, go, js, java.
-SUPPORTED_SCANNERS = {"cpp", "python", "go", "js", "java"}
-DEFAULT_ARCH = "armv8-a"
+# Directory for optional invocation and error logs.
 WORKSPACE_DIR = "/workspace"

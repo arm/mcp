@@ -60,6 +60,12 @@ jobs:
           version: "0.13.4"
           enable-cache: false
 
+      - name: Lint MCP definitions and local integration
+        run: |
+          uv run --project embedding-generation --locked --only-group dev \
+            ruff check --config embedding-generation/pyproject.toml --target-version py312 \
+            arm_mcp_definitions mcp-local
+
       - name: Run unit tests
         run: |
           # Server/interface tests import FastMCP and arm-kb-search runtime dependencies.
@@ -98,6 +104,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver: docker
 
       - name: Log in to GHCR for locked build inputs
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
@@ -106,16 +114,29 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      # Acquire the branch's dependency graph separately from the offline final
+      # build. Release builds still consume only reviewed, digest-pinned bundles.
+      - name: Acquire branch build inputs
+        run: |
+          uv run --directory mcp-local --locked --only-group acquisition \
+            python scripts/stage-build-inputs.py --arch ${{ matrix.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
+
+      - name: Build branch input bundle
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} --network none \
+            -f mcp-local/Dockerfile.inputs -t arm-mcp-inputs:test \
+            --load mcp-local
+
       - name: Build MCP Docker image
         run: |
           docker buildx build \
             --platform ${{ matrix.platform }} \
             --network none \
             -f mcp-local/Dockerfile \
+            --build-arg MCP_BUILD_INPUTS_IMAGE=arm-mcp-inputs:test \
             -t arm-mcp:latest \
             --output type=docker \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
             .
 
       - name: Run integration tests
