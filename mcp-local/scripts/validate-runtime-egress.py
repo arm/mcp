@@ -312,7 +312,7 @@ def _structured(response: dict[str, Any]) -> Any:
     return response.get("result", {}).get("structuredContent")
 
 
-def validate_mcp_responses(stdout: str, platform: str) -> list[str]:
+def validate_mcp_responses(stdout: str) -> list[str]:
     responses = _responses(stdout)
     failures: list[str] = []
     if "serverInfo" not in responses.get(1, {}).get("result", {}):
@@ -380,7 +380,7 @@ def main() -> int:
     runtime_trace.write_text(runtime.stderr, encoding="utf-8")
     runtime_trace_present = runtime_trace.is_file()
     runtime_attempts = parse_trace(runtime_trace)
-    response_failures = validate_mcp_responses(runtime.stdout, args.platform)
+    response_failures = validate_mcp_responses(runtime.stdout)
 
     negative = _run(
         _trace_command(

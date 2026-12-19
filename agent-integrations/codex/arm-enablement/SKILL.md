@@ -34,7 +34,7 @@ Maintain an audit record for every MCP call and CLI execution: UTC timestamp, to
 
 ## Assess Arm Readiness
 
-1. Inspect manifests and source extensions to identify all primary languages. Supported migrate-ease scanners are `cpp`, `python`, `go`, `js`, and `java`; scan each architecture-relevant supported component in a mixed-language repository.
+1. Inspect manifests and source extensions to identify all primary languages. Use the scanner list in `arm-migrate-ease-scan` to select a scanner for each supported component, including Dockerfiles.
 2. If no scanner supports a primary language, do not substitute an unrelated scanner or imply that the scan passed. Record the unsupported-language limitation, inspect architecture-sensitive source/build/container/CI paths manually, and rely on cross-build or native Arm evidence. Scan any supported components separately and label unvalidated areas as deferred.
 3. Follow arm-migrate-ease-scan to run the language CLI against the target with `--march armv8-a` by default. Use `armv8.6-a+sve2` only when that newer target is relevant to the user's request. Capture each file, line, category, finding, and proposed fix. Treat the scanner as the primary compatibility signal for supported languages and use manual searches only to add context.
 4. Inspect build and release entry points, including Makefiles, shell scripts, CMake, Dockerfiles, package scripts, and CI workflows. Read branches using `uname -m`, `ARCH`, `TARGETARCH`, `GOARCH`, `CPUTYPE`, hard-coded `amd64` downloads, or architecture-specific flags. Check shell scope and switch fallthrough semantics manually.
@@ -43,7 +43,7 @@ Maintain an audit record for every MCP call and CLI execution: UTC timestamp, to
 7. If assembly or SIMD intrinsics exist, identify architecture guards. Follow arm-assembly-analyze to run `llvm-mca` for representative supported assembly and `knowledge_base_search` for appropriate NEON, SVE, or SVE2 guidance. Never invent performance gains.
 8. Build and test using the project's documented commands. Cross-compile when supported, then inspect produced binaries with `file` or the platform equivalent.
 9. When an authorized native Arm host is available, run a native build and relevant tests there. Record the host CPU/OS and exact commands. Use `knowledge_base_search` when system details or setup/fallback guidance are needed. Use the dedicated Performix MCP server only when performance evidence is relevant and access is configured.
-10. If fixes were requested, apply them, rerun tests, and rerun the migrate-ease CLI against the changed `/workspace` checkout. Do not label a finding resolved without evidence from the repeated check.
+10. If fixes were requested, apply them, rerun tests, and rerun the migrate-ease CLI against the changed local checkout. Do not label a finding resolved without evidence from the repeated check.
 
 Avoid these errors:
 

@@ -49,7 +49,7 @@ minimum supported Python version.
 
 The final MCP image build does not resolve or download Python or Ubuntu
 packages. Those inputs are acquired separately by
-the manually triggered **Build MCP Input Bundle** workflow and published as a
+the **Build MCP Input Bundle** workflow and published as a
 private, multi-architecture OCI image at `ghcr.io/arm/mcp-build-inputs`.
 
 The acquisition workflow runs natively on AMD64 and Arm64. For each
@@ -66,12 +66,8 @@ architecture it:
 copies the files from it. Python and apt installation use only those local
 files with network access disabled. The Ubuntu base image, input bundle, and
 embedding vector-store image are all selected by immutable OCI digest. The
-currently approved input bundle is recorded in
-`mcp-local/build-inputs.lock.json` and defaults to:
-
-```text
-ghcr.io/arm/mcp-build-inputs@sha256:8587f10da108cb7320c0b11536e2d995afc34abe5a04da10c14758b55a26abc9
-```
+current input bundle is recorded in `container_images.mcp_build_inputs.reference`
+in `mcp-local/build-inputs.lock.json`.
 
 ### Why the Build Uses Multiple Dockerfiles
 
@@ -122,8 +118,9 @@ input bundle for the branch before running the final build offline.
 
 A change to `mcp-local/uv.lock` needs a matching input bundle. The final build
 fails early if the pinned bundle contains a different lock. For a branch build
-on a Linux host with Docker and uv 0.10.2, stage and build an unpublished bundle
-first (choose `arm64` or `amd64` for the host):
+on Linux, use Docker and the uv version recorded in `generated_with.uv` in
+`mcp-local/build-inputs.lock.json`. Stage and build an unpublished bundle for
+the host architecture (the example uses `arm64`).
 
 ```bash
 uv run --directory mcp-local --locked --only-group acquisition \
@@ -138,9 +135,9 @@ docker buildx build --builder default --network none \
 The default Docker builder can consume the locally loaded input image. The
 acquisition script requires Linux; macOS developers can use the PR integration
 runners or a Linux development host. PR integration tests build this temporary
-bundle for each architecture without publishing it. For release, run the existing
-**Build MCP Input Bundle** publication/promotion workflow and review its digest
-update before building the release. Do not replace a digest pin with a mutable tag.
+bundle for each architecture without publishing it. After the source changes
+merge to `main`, follow [Publishing and Pinning the Updated Bundle](#publishing-and-pinning-the-updated-bundle)
+before starting a release.
 
 ### Quick Local Development Builds
 
@@ -250,7 +247,7 @@ the production manifest and release from being published.
 The index and its platform manifests can be inspected without unpacking it:
 
 ```bash
-MCP_INPUTS="ghcr.io/arm/mcp-build-inputs@sha256:8db95af8e7d819b82adbed0bd1c9eadcd1d0f2afdd144c52618b58bccfbf07cf"
+MCP_INPUTS="$(jq -er '.container_images.mcp_build_inputs.reference' mcp-local/build-inputs.lock.json)"
 docker buildx imagetools inspect "$MCP_INPUTS"
 docker buildx imagetools inspect "$MCP_INPUTS" --format '{{json .Manifest}}' | jq
 ```
@@ -329,14 +326,6 @@ Review every package addition, removal, version change, and checksum change in
 the manifest before committing it. The normal publication workflow does not
 rewrite this lock; it fails if the snapshot produces different bytes.
 
-#### Updating Migrate-ease
-
-Update the versioned URL or source revision and the expected SHA256 in
-`mcp-local/build-inputs.lock.json`. Prefer an upstream-published checksum when
-one is available. Migrate-ease is one pinned source archive used by both architectures. The
-publication workflow fails before publishing if any archive differs from its
-recorded checksum.
-
 #### Updating Container Images or Embeddings
 
 Record immutable `@sha256:` references for new Ubuntu or MCP-input images. For
@@ -406,26 +395,21 @@ against the generated branch after opening or updating the PR.
 
 #### Publishing and Pinning the Updated Bundle
 
-After updating any source lock, use the same common publication process:
-
-1. Commit and push the updated source locks to a branch.
-2. Start the workflow on that branch:
+1. Merge the reviewed source-input changes into `main`. Changes to watched
+   inputs such as `mcp-local/uv.lock` trigger **Build MCP Input Bundle**. For
+   changes outside its path filters, such as an OS-package-lock-only update,
+   start publication from `main`:
 
    ```bash
-   gh workflow run build-mcp-inputs.yml --ref YOUR_BRANCH
+   gh workflow run build-mcp-inputs.yml --ref main -f dry_run=false
    ```
 
-3. Confirm that both
-   native architecture jobs pass and that the workflow reports the package as
-   private.
-4. Inspect the published index, then copy its immutable index digest,
-   per-architecture manifest digests, source commit, and workflow run into the
-   `container_images.mcp_build_inputs` entry in
-   `mcp-local/build-inputs.lock.json`.
-5. Update the `MCP_BUILD_INPUTS_IMAGE` default in `mcp-local/Dockerfile` to the
-   same index digest and submit that pin as a reviewed follow-up change.
-6. Run the integration workflow. The release and integration builds must pull
-   the digest and must never invoke `stage-build-inputs.py`.
+2. After both architecture jobs pass, review the workflow's promotion PR.
+   Check the index digest, platform digests, source commit, and workflow run
+   in `mcp-local/build-inputs.lock.json` and the matching
+   `MCP_BUILD_INPUTS_IMAGE` default in `mcp-local/Dockerfile`.
+3. Merge the promotion PR before starting the MCP release workflow. Release
+   builds verify the input fingerprint and consume the promoted digest.
 
 The publication workflow also creates a tag containing the source commit,
 workflow run ID, and attempt. That tag is only a discovery aid; production

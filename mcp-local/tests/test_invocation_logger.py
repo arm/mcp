@@ -1,6 +1,6 @@
 import json
-from copy import deepcopy
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -62,7 +62,10 @@ def test_search_options_schema_validation_forwarding_and_defaults(tmp_path, monk
 
     import arm_kb_search
     from arm_kb_search import SearchFilters
-    from arm_kb_search.response import ARM_CONTENT_DISCLAIMER, UTM_SOURCE_PRESERVATION_NOTE
+    from arm_kb_search.response import (
+        ARM_CONTENT_DISCLAIMER,
+        UTM_SOURCE_PRESERVATION_NOTE,
+    )
 
     calls = []
     expected = [{"url": "https://example.org/guide/?utm_source=arm-mcp#section",
@@ -176,9 +179,11 @@ def test_search_options_schema_validation_forwarding_and_defaults(tmp_path, monk
 def test_search_failures_are_mcp_errors_and_logged_for_every_scope(tmp_path, monkeypatch):
     import asyncio
     import importlib.util
-    import arm_kb_search
+
     from fastmcp import Client
     from utils import error_handling
+
+    import arm_kb_search
 
     monkeypatch.setattr(arm_kb_search, "load_search_resources", lambda **kwargs: None)
 
