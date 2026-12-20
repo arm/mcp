@@ -18,7 +18,7 @@
       "verification": "OCI manifest-list digest"
     },
     "embeddings": {
-      "reference": "ghcr.io/arm/mcp-embedding-vectorstore@sha256:663ad26ed4a3c1e304cfaea8856a19c652858baa1a7b87d54341c1e1213cd03d",
+      "reference": "ghcr.io/arm/mcp-embedding-vectorstore@sha256:5c04840756c1d2ee9e47036502a063438553637350d5f6fe2a0a36a850d5a7af",
       "architectures": [
         "arm64"
       ],
@@ -27,13 +27,13 @@
         "/embedding-data/metadata.json",
         "/embedding-data/usearch_index.bin"
       ],
-      "source_revision": "07fc9ca23b50b54806e0842abc372587aaece062",
+      "source_revision": "764463da6e9466b6561a7bb155796b131d14bbe9",
       "model": {
         "model_id": "sentence-transformers/all-MiniLM-L6-v2",
         "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
       },
       "verification": "private GHCR OCI image-index digest",
-      "workflow_run": "47860370382"
+      "workflow_run": "50605654283"
     },
     "mcp_build_inputs": {
       "reference": "ghcr.io/arm/mcp-build-inputs@sha256:ba13bb7048ae76bad399a9cbdfebc3cab1a33b2cca2aeb7acf3c2a3188fc0209",
