@@ -1,62 +1,30 @@
 ---
 name: arm-go-optimize
-description: Optimize Go services for Arm64 before profiling. Trace build flags, missed dependency paths, heap escapes, vectorization and Go upgrade regressions. Use Arm MCP Insights and intrinsics to evaluate or implement Neon and SVE kernels with portable fallbacks.
+description: Review and optimize Go code for Arm64 before profiling. Investigate Go upgrade regressions, build selection, allocations, and vectorization opportunities. Use for Neon or SVE implementations with portable fallbacks.
 ---
 
 # Optimize Go for Arm64
 
-Start with one representative request path. Explain the first useful experiment to a Go developer new to Arm. Keeping the current implementation is a valid outcome. Respect the requested scope for edits, builds, benchmarks and profiling. This skill uses native Go commands and Arm MCP. It requires no bundled scripts.
+Start with one representative request path. Explain the smallest reversible experiment to a Go developer new to Arm. Keeping the current implementation is a valid outcome. Respect the requested scope for edits, builds, benchmarks and profiling.
 
-## Establish the actual build
+Read only the relevant guide. For a local installation resolve links relative to this file. For an MCP prompt or resource use `resources/read` on the corresponding URI below. If a guide is inaccessible, identify the gap and work from available evidence.
 
-Identify the entry point, input sizes, concurrency, target OS and minimum supported CPUs. Inspect release commands, CI, Docker stages, build tags, cgo, replacements, vendor or workspace settings, PGO profiles and inherited flags. Verify what the release binary contains with `go version -m` when available. A module's minimum Go version can differ from the compiler used.
+## Establish the path
 
-Use a matching local toolchain and cached or vendored dependencies. Adapt these shell examples to the real package, tags and release settings. They compare default CPU baselines for a Linux service without cgo. Keep environment changes local to the review.
+- Trace the shipped build from the entry point through the functions that select the active implementation. Show the decisive caller → helper → implementation chain by function name and source location. Distinguish compiled code, runtime dispatch and the path a benchmark exercises. If another loop looks like a hotspot, name it and explain briefly whether the caller can reach it.
+- Identify input sizes, concurrency, toolchain, target OS, CPU minimum, cgo policy, build tags and profile. Check release scripts and dependency versions. Prefer an existing library or supported dependency path to new assembly when it meets the contract.
+- Use local source, Go tools and the shipped artifact for file selection, inlining and allocations. Use Arm MCP `knowledge_base_search` for architecture-specific decisions, hardware support, deployment requirements and intrinsic semantics. Follow any host requirements. Use generic queries without private code. Prefer Insights for decisions, Learning Paths for procedures and exact typed intrinsics for implementation. Reuse relevant results. Cite material results with the exact returned URL including parameters and fragment. If unavailable or mismatched, state the gap and identify fallback evidence.
 
-```sh
-(
-  export GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none GOOS=linux CGO_ENABLED=0
-  go version
-  go env GOFLAGS GOWORK
-  for arch in amd64 arm64; do
-    GOARCH="$arch" GOAMD64=v1 GOARM64=v8.0 go list -deps -f \
-      '{{if not .Standard}}{{.ImportPath}} {{.GoFiles}} {{.CgoFiles}} {{.SFiles}} {{.IgnoredOtherFiles}}{{end}}' .
-  done
-)
-```
+## Choose the checks that could change the decision
 
-Use the project's build system when it selects different inputs. Inspect tag exclusions by comparing with the untagged build when feasible. Trace the same function through each target's selected sources, library calls and runtime CPU dispatch. Check optimized standard-library paths before proposing a rewrite. Report missing tools, failed builds and assumptions as coverage gaps.
+**Release, compiler or regression.** Read [review rules](references/rules.md) or `skill://arm-go-optimize/references/rules.md`. Trace effective settings through wrappers and conditions. Before recommending a flag change, explain what it protects and make the experiment conditional on preserving that requirement. Keep unrelated flags and fleet compatibility fixed. When selection matters, give runnable commands comparing the selected files for both builds. Include the actual target, flags and owning package even in a short review. Check the linked artifacts separately.
 
-## Inspect the reachable code
+When builds are authorized, use the project's build system and local Go tools. Check selection with `go list`, metadata with `go version -m` and compiler decisions with package-scoped `-gcflags='-m=2 -S'` or `go tool objdump`. Account for inlining and conditional paths. Separate source copies and allocation sites from measured heap allocations. If code and toolchain changed, compare identical code across toolchains and both implementations on one toolchain where compatible. State which inputs, machine settings and profiles changed or remain unknown.
 
-Before ranking findings, inspect compiler evidence when builds are permitted. For one package use the following command per architecture, preserving production optimization flags. Select the import path of the dependency if that is where the work occurs. A library build can differ from an inlined or profile-guided service build.
+**Vectorization.** Read the [SIMD guide](references/simd.md) or `skill://arm-go-optimize/references/simd.md`. Check numeric bounds, overlap, ordering and writes before failure. Give a counterexample when reordering changes behavior. Describe the fast path, dependencies within and between vectors, tails, OS capability checks and fallback. For implementation requests, include working code, a portable reference, differential tests and a representative benchmark. Preserve cgo policy.
 
-```sh
-(
-  export GOTOOLCHAIN=local GOPROXY=off GONOPROXY=none GOOS=linux GOARCH=arm64 CGO_ENABLED=0
-  pkg=$(go list -f '{{.ImportPath}}' .) || exit 1
-  go build -o /dev/null -gcflags="$pkg=-m=2 -S" .
-)
-```
+## Deliver the recommendation
 
-- Focus on the named function and its callers. Cross-check escape diagnostics against actual allocation calls, bounds checks and inlining. Distinguish conditional work on a miss from work paid on every hit. Check conversions, ownership and repeated lookups even if a comment claims stack allocation. Preserve synchronization and object lifetimes.
-- Check for hot shared writes and CPU-specific atomic dispatch. A CPU feature cannot eliminate contention. `GOARM` controls 32-bit Arm. Since Go 1.23, `GOARM64` specifies a minimum target. Confirm supported settings with `go help environment`. Keep a compatible baseline for mixed or unknown fleets. Check whether a target change actually alters code. Separate C compiler flags from Go flags.
-- Inspect reachable loops for unit-stride numeric work, scans and reductions. Check aliasing, loop-carried dependencies, branch behavior, short inputs, memory traffic and actual emitted instructions. Distinguish a count-only operation from one that materializes output. Assembly files or source patterns alone cannot establish speed.
+Connect each priority to a location, cost, risk and adoption criterion. Explain how the change preserves the caller's contract. For buffers, explain whether sharing storage lets a mutation affect the other value. Test content and independence or reuse across the relevant lifetime.
 
-## Use Arm expertise for the decision
-
-Discover and call Arm MCP `knowledge_base_search` for the relevant Arm question. Use generic terms without private source. Start with one focused query. Prefer Insights for architecture choices, Learning Paths for worked procedures, and exact intrinsic names for implementation semantics. Aim for at most five calls for a single loop, expanding only for unresolved correctness or ISA questions. Reuse evidence across similar loops.
-
-For example, search `SVE Insights Linux runtime detection fallback` for deployment. For decisive operations look up the exact typed ACLE spelling with k=1 or 2 when supported. Check signedness, width, operand order, predicate behavior, header and ISA. Use local headers or a compile check for routine plumbing. Avoid irrelevant SIMD queries for allocation problems. Cite material results with their exact returned URLs, including query and fragment. If search is unavailable or generic, identify the gap and use the actual Go compiler, GOROOT or official documentation.
-
-## Implement only when requested
-
-Prefer an existing supported path. If a new kernel is justified, supply working code, complementary build constraints, a portable reference, differential tests and benchmarks. Preserve cgo-free releases. For an optional cgo experiment batch the whole slice per call, handle empty inputs, retain no Go pointer in C and include crossing costs.
-
-Neon processes fixed 128-bit vectors. Handle residual elements safely. For optional Linux SVE, compile only the specialized routine for SVE and dispatch from baseline code using OS-reported support such as `getauxval(AT_HWCAP) & HWCAP_SVE`. Retain Neon or Go fallback. Advance by the current lane count and predicate loads and stores including the final partial vector. Verify overflow, floating-point ordering, short, odd, offset and overlapping inputs and multiple vector widths.
-
-## Verify and report
-
-Give the package, function, line or build setting, why it matters, the smallest reversible experiment, risk and metric. Separate compiled code, runtime selection and measured behavior. Prioritize workload impact over finding count. Explain what still needs profiling.
-
-For Go upgrades hold hardware, source, dependencies, flags, profile, inputs and concurrency fixed. Compare release-tag file selection before attributing a change to the compiler. Inspect both builds' escape, inlining and instruction differences. When native execution is requested, run correctness tests first. On the same Arm host alternate ten samples per installed toolchain with `GOTOOLCHAIN=local`, using the actual benchmark name and `go test -run '^$' -bench '^BenchmarkName$' -benchmem -count=1`. Confirm the benchmark ran. Save separate outputs and compare time, bytes and allocations with `benchstat`. Without it report exploratory medians and ranges. Cross-builds and emulation cannot establish deployment speed.
+Give reproducible steps with real packages and benchmark names when available. Define prerequisites and verify commands produce the files later steps consume. Identify any missing harness or skipped cases. Compare repeated samples on the same native Arm host under matching conditions using `-benchmem` and `benchstat`. Static analysis and cross-builds cannot establish a speedup.

@@ -1,14 +1,15 @@
 # CLI skills and MCP client compatibility
 
 Arm MCP exposes only `knowledge_base_search` as a tool. Image inspection,
-migration scans, and assembly analysis run through the agent's shell. The server
-ships their instructions as portable Agent Skills:
+migration scans, assembly analysis and Go compiler checks run through the agent's
+shell. The server ships their instructions as portable Agent Skills.
 
 | Skill/prompt name | Resource URI |
 | --- | --- |
 | `arm-container-inspect` | `skill://arm-container-inspect/SKILL.md` |
 | `arm-migrate-ease-scan` | `skill://arm-migrate-ease-scan/SKILL.md` |
 | `arm-assembly-analyze` | `skill://arm-assembly-analyze/SKILL.md` |
+| `arm-go-optimize` | `skill://arm-go-optimize/SKILL.md` |
 
 ## How the server publishes skills
 
@@ -32,6 +33,16 @@ the bundled FastMCP provider uses resource discovery, not that extension's
 automatic installation or activation in a client's native skill system is a
 separate client capability. No extra skill-loading MCP tool is registered.
 
+## Go optimization references
+
+The `arm-go-optimize` prompt returns the main instructions. For build selection,
+allocation or regression analysis, read `skill://arm-go-optimize/references/rules.md`.
+For vectorization, read `skill://arm-go-optimize/references/simd.md`. Use
+`resources/read` with the full URI. Supporting files can be served through a
+resource template even when they are absent from `resources/list`. If the client
+only supports prompts, install the complete folder locally or attach the relevant
+guide to the request.
+
 ## Loading instructions in clients
 
 | Client | Loading path |
@@ -50,7 +61,7 @@ filesystem access. The server does not execute commands when a skill is read.
 
 ## Installing the same skills locally
 
-Copy the three skill directories from `arm_mcp_definitions/skills/` into the skill directory
+Copy the skill directories from `arm_mcp_definitions/skills/` into the skill directory
 supported by your client. For example, from a repository checkout:
 
 ```sh
@@ -58,7 +69,8 @@ supported by your client. For example, from a repository checkout:
 mkdir -p "$HOME/.agents/skills"
 cp -R arm_mcp_definitions/skills/arm-container-inspect \
   arm_mcp_definitions/skills/arm-migrate-ease-scan \
-  arm_mcp_definitions/skills/arm-assembly-analyze "$HOME/.agents/skills/"
+  arm_mcp_definitions/skills/arm-assembly-analyze \
+  arm_mcp_definitions/skills/arm-go-optimize "$HOME/.agents/skills/"
 ```
 
 For an image-only installation, extract the same files to a fresh staging
