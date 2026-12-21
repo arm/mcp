@@ -48,10 +48,17 @@ run through the client shell using the client's source and report paths.
 
 ## Load the CLI skills
 
-The only MCP tool is `knowledge_base_search`. Load the server resources or prompts
-`arm-container-inspect`, `arm-migrate-ease-scan`, `arm-assembly-analyze`, or `arm-go-optimize` before
-using the corresponding CLI workflow. See [client compatibility and local skill
-installation](../docs/skills.md). Shell access is required to execute commands.
+The only MCP tool is `knowledge_base_search`. Before running CLI commands, load
+one or more skills that match your task.
+
+- `arm-container-inspect` checks container image platforms.
+- `arm-migrate-ease-scan` scans source code for migration issues.
+- `arm-assembly-analyze` analyzes assembly with LLVM MCA.
+- `arm-go-optimize` reviews Go code and build settings for Arm64.
+
+For each skill, read its MCP resource or select the corresponding MCP prompt.
+Commands run in your client's shell. See [client compatibility and local skill
+installation](../docs/skills.md).
 
 ## Install the Arm Enablement Skill for Codex
 
