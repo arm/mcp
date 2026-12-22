@@ -20,8 +20,6 @@ For JSON-based configurations:
     "--rm",
     "-i",
     "--pull=always",
-    "-v",
-    "/path/to/your/workspace:/workspace",
     "armlimited/arm-mcp:latest"
   ]
 }
@@ -37,13 +35,19 @@ args = [
   "--rm",
   "-i",
   "--pull=always",
-  "-v",
-  "/path/to/your/workspace:/workspace",
   "armlimited/arm-mcp:latest",
 ]
 ```
 
-Replace `/path/to/your/workspace` with the absolute path to the project you want the MCP server to access.
+The MCP server runs without Docker volume mounts. CLI scans run through the
+client shell using the client's source and report paths. See [logging](../README.md#logging)
+to retain logs after the container exits.
+
+## Load the CLI skills
+
+Use `knowledge_base_search` for Arm documentation. Load each skill as needed
+from its MCP resource or prompt and run its commands through the client shell.
+See [available skills, client compatibility and local installation](../docs/skills.md).
 
 ## Install the Arm Enablement Skill for Codex
 
@@ -59,5 +63,3 @@ Start or restart Codex in the project you want to assess. Use `/skills` to confi
 ```text
 $arm-enablement Assess this repository for Arm readiness and generate the Markdown and PDF report.
 ```
-
-The project opened in Codex must be the same project mounted at `/workspace` in the Arm MCP server configuration.

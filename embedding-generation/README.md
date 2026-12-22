@@ -60,7 +60,7 @@ its inputs are outdated, rebuild the corresponding image on `main` with
 `dry_run=false`. Review and merge the pin update, then start a new workflow run
 from updated `main`.
 
-For runtime OS-package or migrate-ease lock changes, start **Build MCP Input
+For runtime OS-package lock changes, start **Build MCP Input
 Bundle** manually. Changes to `mcp-local/build-inputs.lock.json` do not trigger
 bundle builds automatically because promotion PRs also update that file.
 

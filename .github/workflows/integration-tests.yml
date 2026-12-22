@@ -60,6 +60,12 @@ jobs:
           version: "0.13.4"
           enable-cache: false
 
+      - name: Lint MCP definitions and local integration
+        run: |
+          uv run --project embedding-generation --locked --only-group dev \
+            ruff check --config embedding-generation/pyproject.toml --target-version py312 \
+            arm_mcp_definitions mcp-local
+
       - name: Run unit tests
         run: |
           # Server/interface tests import FastMCP and arm-kb-search runtime dependencies.
@@ -98,6 +104,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver: docker
 
       - name: Log in to GHCR for locked build inputs
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
@@ -106,16 +114,41 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      - name: Reuse matching build inputs or stage a branch bundle
+        id: inputs
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          image="$(jq -er '.container_images.mcp_build_inputs.reference' mcp-local/build-inputs.lock.json)"
+          # A stale pin is expected on dependency PRs. Keep the release check strict.
+          if python3 .github/scripts/build-input-fingerprint.py mcp-inputs \
+              --image "$image" --platform "$PLATFORM" > /dev/null; then
+            echo "Using promoted bundle $image"
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "No matching promoted bundle for $PLATFORM. Building branch inputs."
+          image=arm-mcp-inputs:test
+          uv run --directory mcp-local --locked --only-group acquisition \
+            python scripts/stage-build-inputs.py --arch "${PLATFORM#linux/}"
+          docker buildx build \
+            --platform "$PLATFORM" --network none \
+            -f mcp-local/Dockerfile.inputs -t "$image" \
+            --load mcp-local
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
       - name: Build MCP Docker image
+        env:
+          INPUT_IMAGE: ${{ steps.inputs.outputs.image }}
         run: |
           docker buildx build \
             --platform ${{ matrix.platform }} \
             --network none \
             -f mcp-local/Dockerfile \
+            --build-arg MCP_BUILD_INPUTS_IMAGE="$INPUT_IMAGE" \
             -t arm-mcp:latest \
             --output type=docker \
-            --cache-from type=gha \
-            --cache-to type=gha,mode=max \
             .
 
       - name: Run integration tests

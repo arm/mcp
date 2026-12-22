@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-add x1, x1, x2
-add x1, x1, x3
-add x1, x1, x4
-add x1, x1, x5
-add x1, x1, x6
+"""Portable MCP registrations; retrieval and runtime setup belong to each server."""
+
+from .registration import SERVER_INSTRUCTIONS, register_capabilities
+
+__all__ = ["SERVER_INSTRUCTIONS", "register_capabilities"]

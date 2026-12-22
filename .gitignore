@@ -47,3 +47,6 @@ embedding-generation/intrinsic_chunks/*.yaml
 embedding-generation/*.txt
 embedding-generation/metadata.json
 embedding-generation/usearch_index.bin
+
+# Local registry credentials
+/mcp-local/.mcpregistry_*_token

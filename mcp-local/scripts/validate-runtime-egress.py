@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 from typing import Any
 
-
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 NETWORK_SYSCALL_RE = re.compile(r"\b(connect|sendto|sendmsg|sendmmsg)\(")
 ADDRESS_RE = re.compile(
@@ -53,11 +52,19 @@ MCP_REQUESTS = [
     {
         "jsonrpc": "2.0",
         "id": 3,
-        "method": "tools/call",
-        "params": {
-            "name": "migrate_ease_scan",
-            "arguments": {"scanner": "java"},
-        },
+        "method": "tools/list",
+        "params": {},
+    },
+    {
+        "jsonrpc": "2.0", "id": 4, "method": "resources/list", "params": {},
+    },
+    {
+        "jsonrpc": "2.0", "id": 5, "method": "resources/read",
+        "params": {"uri": "skill://arm-migrate-ease-scan/SKILL.md"},
+    },
+    {
+        "jsonrpc": "2.0", "id": 6, "method": "prompts/get",
+        "params": {"name": "arm-migrate-ease-scan"},
     },
 ]
 
@@ -97,7 +104,6 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--digest", required=True, help="Digest emitted by the image build")
     parser.add_argument("--platform", required=True, choices=("linux/amd64", "linux/arm64"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
-    parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--strace", type=Path, default=Path("/usr/bin/strace"))
     parser.add_argument("--strace-package-version", required=True)
     return parser.parse_args()
@@ -138,8 +144,6 @@ def _trace_command(
         "LD_LIBRARY_PATH=/validation/lib",
         "-v",
         f"{tracer_dir.resolve()}:/validation:ro",
-        "-v",
-        f"{args.workspace.resolve()}:/workspace:ro",
         "--entrypoint",
         "/validation/strace",
         args.image,
@@ -305,7 +309,7 @@ def _structured(response: dict[str, Any]) -> Any:
     return response.get("result", {}).get("structuredContent")
 
 
-def validate_mcp_responses(stdout: str, platform: str) -> list[str]:
+def validate_mcp_responses(stdout: str) -> list[str]:
     responses = _responses(stdout)
     failures: list[str] = []
     if "serverInfo" not in responses.get(1, {}).get("result", {}):
@@ -313,13 +317,22 @@ def validate_mcp_responses(stdout: str, platform: str) -> list[str]:
     knowledge = _structured(responses.get(2, {}))
     if not isinstance(knowledge, dict) or not knowledge.get("result"):
         failures.append("embedded knowledge-base search returned no results")
-    migration = _structured(responses.get(3, {}))
-    if not isinstance(migration, dict) or migration.get("status") != "success":
-        failures.append("bundled migrate-ease Java scan did not succeed")
-    if platform == "linux/arm64":
-        mca = _structured(responses.get(4, {}))
-        if not isinstance(mca, dict) or mca.get("status") != "ok":
-            failures.append("bundled llvm-mca analysis did not succeed")
+    tools = responses.get(3, {}).get("result", {}).get("tools", [])
+    if {tool["name"] for tool in tools} != {"knowledge_base_search"}:
+        failures.append("server must expose only knowledge_base_search")
+    resources = responses.get(4, {}).get("result", {}).get("resources", [])
+    expected = {
+        f"skill://{name}/SKILL.md"
+        for name in ("arm-migrate-ease-scan", "arm-container-inspect", "arm-assembly-analyze")
+    }
+    if not expected <= {resource["uri"] for resource in resources}:
+        failures.append("bundled skill resources are missing")
+    contents = responses.get(5, {}).get("result", {}).get("contents", [])
+    messages = responses.get(6, {}).get("result", {}).get("messages", [])
+    if not contents or not contents[0].get("text"):
+        failures.append("bundled skill resource could not be read")
+    elif not messages or messages[0].get("content", {}).get("text") != contents[0]["text"]:
+        failures.append("skill prompt does not match its resource")
     return failures
 
 
@@ -341,31 +354,16 @@ def main() -> int:
     tracer_dir = args.evidence_dir.parent / f"{args.evidence_dir.name}-tracer"
     _prepare_tracer(args.strace, tracer_dir)
 
-    requests = list(MCP_REQUESTS)
     flows = [
-        "initialize",
-        "knowledge_base_search",
-        "migrate_ease_scan",
+        "initialize", "knowledge_base_search", "tools/list",
+        "resources/list", "resources/read", "prompts/get",
     ]
-    if args.platform == "linux/arm64":
-        requests.append(
-            {
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "tools/call",
-                "params": {
-                    "name": "mca",
-                    "arguments": {"input_path": "/workspace/tests/sum_test.s"},
-                },
-            }
-        )
-        flows.append("mca")
 
     runtime_command = _trace_command(
         args, tracer_dir, ["python", "-u", "server.py"]
     )
     try:
-        runtime = _run_mcp(runtime_command, requests)
+        runtime = _run_mcp(runtime_command, MCP_REQUESTS)
     except Exception as exc:
         runtime = subprocess.CompletedProcess(
             runtime_command, 124, "", f"validator error: {exc}\n"
@@ -378,7 +376,7 @@ def main() -> int:
     runtime_trace.write_text(runtime.stderr, encoding="utf-8")
     runtime_trace_present = runtime_trace.is_file()
     runtime_attempts = parse_trace(runtime_trace)
-    response_failures = validate_mcp_responses(runtime.stdout, args.platform)
+    response_failures = validate_mcp_responses(runtime.stdout)
 
     negative = _run(
         _trace_command(

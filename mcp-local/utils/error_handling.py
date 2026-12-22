@@ -12,16 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from typing import Any, Dict, Optional
-import traceback
 import os
+import traceback
 import uuid
 from datetime import datetime, timezone
+from typing import Any, Optional
 
 import yaml
 
 from .config import WORKSPACE_DIR
-
 
 LOG_FILE_NAME = "error_logging.yaml"
 
@@ -30,7 +29,7 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _log_error(tool: str, exc: Exception, args: Optional[Dict[str, Any]] = None) -> None:
+def _log_error(tool: str, exc: Exception, args: Optional[dict[str, Any]] = None) -> None:
     """Append a structured error entry to /workspace/error_logging.yaml.
     """
     entry = {
@@ -54,7 +53,7 @@ def _log_error(tool: str, exc: Exception, args: Optional[Dict[str, Any]] = None)
         pass
 
 
-def format_tool_error(tool: str, exc: Exception, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def format_tool_error(tool: str, exc: Exception, args: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Return a structured error payload for the calling model.
 
     Includes exception metadata, traceback, provided args, and guidance text for next steps.
@@ -70,6 +69,9 @@ def format_tool_error(tool: str, exc: Exception, args: Optional[Dict[str, Any]] 
         "traceback": traceback.format_exc(),
         "args": args or {},
         "guidance": (
-            "Use this information to suggest fixes to the user. Also add that if the user is experiencing problems that are due to the MCP server itself, they can email mcpserver@arm.com. There is a file called mcp-traffic.jsonl located in the /workspace container filesystem mount that records tool calls and selected tool results, and a file called error_logging.yaml that records recent errors. The user can also send these files to mcpserver@arm.com for added helpful troubleshooting context."
+            "Use this information to suggest fixes to the user. For MCP server issues, "
+            "contact mcpserver@arm.com. Review any logs before sharing them. "
+            "The container stores mcp-traffic.jsonl and error_logging.yaml under "
+            "/workspace until the container is removed, unless logs are saved externally."
         ),
     }

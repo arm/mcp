@@ -6,16 +6,14 @@ Invoke using #arm-migration
 inclusion: always
 ---
 
-Before starting, verify that the `arm-mcp` MCP server is installed and available. If you don't have access to the arm-mcp tools (skopeo, check_image, knowledge_base_search, migrate_ease_scan, mca), refer to the [MCP Server Installation Guide](https://github.com/arm/mcp/blob/main/agent-integrations/agent-install-instructions.md) to install it on kiro.
-
-Your goal is to migrate a codebase from x86 to Arm. Use the MCP server tools to help you with this. Check for x86-specific dependencies (build flags, intrinsics, libraries, etc) and change them to Arm architecture equivalents, ensuring compatibility and optimizing performance. Look at Dockerfiles, version files, and other dependencies, ensure compatibility, and optimize performance.
+Migrate the local project from x86 to Arm. Confirm that `arm-mcp` exposes `knowledge_base_search`. Load each skill only when needed from its `skill://<name>/SKILL.md` resource or same-named MCP prompt. Run its commands in the client shell. If the server or a required skill is unavailable, see the [installation guide](https://github.com/arm/mcp/blob/main/agent-integrations/agent-install-instructions.md) for server setup and local skill installation.
 
 Steps to follow:
-* Look in all Dockerfiles and use the check_image and/or skopeo tools to verify Arm compatibility, changing the base image if necessary.
-* Look at the packages installed by the Dockerfile and send each package to the knowledge_base_search tool to check each package for Arm compatibility. If a package isn't compatible, change it to a compatible version. When invoking the tool, explicitly ask "Is [package] compatible with Arm architecture?" where [package] is the name of the package.
-* Look at the contents of any requirements.txt files line-by-line and send each line to the knowledge_base_search tool to check each package for Arm compatibility. If a package isn't compatible, change it to a compatible version. When invoking the tool, explicitly ask "Is [package] compatible with Arm architecture?" where [package] is the name of the package.
-* Look at the codebase that you have access to, and determine what the language used is.
-* Run the migrate_ease_scan tool on the codebase, using the appropriate language scanner based on what language the codebase uses, and apply the suggested changes. Your current working directory is mapped to /workspace on the MCP server.
+
+* Identify the project's languages and build system. Use `arm-migrate-ease-scan` for supported components in the local checkout. Keep reports outside the checkout and review findings before applying fixes.
+* For container images, use `arm-container-inspect` to verify each exact tag or digest. Replace incompatible base images when necessary.
+* Review Dockerfile packages and dependency manifests such as `requirements.txt` for native extensions, precompiled binaries, and architecture-specific libraries. Group related dependencies and use `knowledge_base_search` only when Arm guidance could change a compatibility decision or version choice.
+* Adapt x86-specific build flags and intrinsics to the target CPU. Use `arm-assembly-analyze` when analyzing assembly performance.
 * OPTIONAL: If you have access to build tools, rebuild the project for Arm, if you're running on an Arm-based runner. Fix any compilation errors.
 * OPTIONAL: If you have access to any benchmarks or integration tests for the codebase, run these and report the timing improvements to the user.
 
