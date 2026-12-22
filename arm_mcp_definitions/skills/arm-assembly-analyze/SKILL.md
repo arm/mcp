@@ -5,31 +5,27 @@ description: Estimate assembly throughput and CPU resource pressure with llvm-mc
 
 # Analyze assembly with LLVM MCA
 
-Run commands through the agent's shell.
+Run `llvm-mca` in the client's shell. Use the installed binary's name or full
+path if it has a version suffix or lives outside `PATH`. If LLVM is missing,
+ask before installing it with the platform package manager.
+
 Use textual assembly, not an object file or executable. Generate assembly from
 source with the project's compiler and target flags (for example, Clang `-S`),
 or extract a suitable instruction region from disassembly. Preprocess `.S` files
 before analysis. Retain instruction syntax and target architecture.
 
-This skill runs in the user's environment; LLVM is not installed in the Arm MCP
-server image. Use an installed `llvm-mca` (sometimes version-suffixed). If it is
-absent, ask before installing LLVM with the user's platform package manager,
-then resolve the installed binary (for example `llvm-mca-18` or a package-manager
-LLVM `bin` directory). Do not modify the server container.
+List supported CPUs separately with `llvm-mca --mtriple=aarch64 --mcpu=help`.
+Some versions exit with status 1 after printing the list. Replace `neoverse-n1`
+with the deployment CPU in this example.
 
 ```sh
-mca="$(command -v llvm-mca || command -v llvm-mca-18)" || exit 1
-"$mca" --mtriple=aarch64 --mcpu=help
-"$mca" --mtriple=aarch64 --mcpu=neoverse-n1 \
+llvm-mca --mtriple=aarch64 --mcpu=neoverse-n1 \
   --iterations=100 --bottleneck-analysis --resource-pressure loop.s
 ```
 
-Choose the CPU matching the requested deployment; `neoverse-n1` is only an
-example. Use `--mtriple=x86_64` with an appropriate supported CPU for x86 input.
-An AArch64 model can run on an x86 host when compiled into LLVM; the analysis
-target is distinct from the host/container architecture. List supported CPUs
-for the installed LLVM version rather than inventing a scheduling model. If
-the requested target or instruction is unsupported, report the limitation.
+Use `--mtriple=x86_64` with a supported CPU for x86 input. An x86 host can
+analyze AArch64 code when LLVM includes that target. Report any unsupported
+target or instruction.
 
 Isolate a representative hot loop, optionally with `LLVM-MCA-BEGIN` and
 `LLVM-MCA-END` assembly comment markers. Record LLVM version, target triple,

@@ -5,29 +5,22 @@ description: Inspect container tags and exact digests for Arm64 support using Sk
 
 # Inspect container architecture support
 
-Run commands through the agent's shell. Preserve the exact image tag or digest from the project.
-
-This skill runs in the user's environment; Skopeo is not installed in the Arm
-MCP server image. Prefer an existing Skopeo installation. If Skopeo is absent,
-use Docker Buildx when available or ask before installing the `skopeo` package
-with the user's platform package manager. Do not modify the server container.
-
-Check the available CLI before inspecting an image:
+In the client's shell, set `image` to the project's exact image reference,
+including its tag or digest. Prefer Skopeo for registry images.
 
 ```sh
-image='docker.io/library/nginx:latest'
-if command -v skopeo >/dev/null 2>&1; then
-  skopeo inspect --raw "docker://$image"
-elif docker buildx version >/dev/null 2>&1; then
-  docker buildx imagetools inspect --raw "$image"
-else
-  echo "Install Skopeo or Docker Buildx to inspect container images." >&2
-  exit 1
-fi
+skopeo inspect --raw "docker://$image"
 ```
 
-The Docker Buildx fallback inspects registry platforms without pulling image
-layers.
+If Skopeo is unavailable, use Docker Buildx to inspect the manifest without
+pulling image layers.
+
+```sh
+docker buildx imagetools inspect --raw "$image"
+```
+
+If neither is available, ask before installing Skopeo with the platform
+package manager.
 
 For an OCI index or Docker manifest list, inspect `manifests[].platform` and
 report OS, architecture, and variant. `linux/arm64` is the common server target;

@@ -12,7 +12,7 @@ the checkout.
 
 ## Prepare the scanner and target
 
-Check for Git, Python 3 with `venv` and pip, and jq. The upstream preflight
+Check for Git and Python 3 with `venv` and pip. The upstream preflight
 also checks that Python can load the native libmagic library. On macOS this
 is the Homebrew `libmagic` formula. On Debian or Ubuntu it is the system
 libmagic runtime. Ask before installing missing system prerequisites.
@@ -59,57 +59,31 @@ example, `--vendor GCP --instance-type c4a`. The JavaScript scanner accepts
 If the mapped ISA is unsupported, report the limitation and identify the ISA
 used for any baseline scan.
 
-In this Bash example, replace the example jobs with the planned scopes. Give
-each job its own report path, including when several jobs use the same
-scanner. Run from the tool directory so Python resolves the scanner modules
-from the tool checkout.
+Run each applicable scanner from the tool checkout. Adapt this JavaScript
+example to the scanner, source directory, and target ISA. Give each scan a
+unique report filename, even when scanning multiple directories with the
+same scanner. Run independent scans in parallel when practical.
 
 ```bash
 cd "$tool_root/migrate-ease"
-run_scan() {
-  local scanner="$1" scope="$2" report="$3"
-  shift 3
-  [[ -d "$scope" ]] || { echo "Missing scan directory: $scope" >&2; return 1; }
-  PYTHONPATH="$tool_root/migrate-ease" "$tool_root/venv/bin/python" \
-    -m "$scanner" "$@" --output "$report" "$scope"
-}
-
-reports=("$report_dir/api-js.json" "$report_dir/web-js.json")
-run_scan js "$source_dir/api" "${reports[0]}" --march armv8-a &
-api_pid=$!
-run_scan js "$source_dir/web" "${reports[1]}" --march armv8-a &
-web_pid=$!
-
-failed=0
-wait "$api_pid" || { echo "api/js failed" >&2; failed=1; }
-wait "$web_pid" || { echo "web/js failed" >&2; failed=1; }
-for report in "${reports[@]}"; do
-  if ! jq -es 'length == 1 and (.[0] |
-      type == "object" and (.issues | type == "array") and
-      (.errors | type == "array") and (.source_files | type == "array")
-    )' "$report" >/dev/null; then
-    echo "Missing or invalid report: $report" >&2
-    failed=1
-  elif jq -e '.errors | length > 0' "$report" >/dev/null; then
-    echo "Incomplete scan: $report" >&2
-    jq -r '.errors[]' "$report" >&2
-    failed=1
-  elif jq -e '.source_files | length == 0' "$report" >/dev/null; then
-    echo "Unassessed scope (no files scanned): $report" >&2
-    failed=1
-  fi
-done
-if (( failed )); then
-  echo "Assessment incomplete. Review individual reports in $report_dir" >&2
-  exit 1
-fi
-jq -s '.' "${reports[@]}" > "$report_dir/consolidated_report.json"
+PYTHONPATH="$PWD" "$tool_root/venv/bin/python" \
+  -m js --march armv8-a --output "$report_dir/app-js.json" "$source_dir"
 ```
 
-Retain each report and record its scanner, source directory, target ISA,
-findings, and scanner errors. Mark scopes with failed commands, invalid or
-missing reports, or scanner errors as incomplete. Include findings from
-partial reports. If a scan covered no files, mark that scope as unassessed.
+## Verify coverage and summarize findings
+
+- Check each command's exit status and read its JSON report. Mark the scan
+  incomplete if the command failed, the report is missing or invalid, or
+  the scanner reported errors.
+- Compare the files and counts actually processed with the expected inputs
+  for each scanner. A listed file can still be skipped during parsing. For
+  example, check that the npm manifest count matches the manifests selected
+  for scanning. Flag gaps as incomplete and mark scopes with no files
+  processed as unassessed.
+- Retain each report, including partial findings. Summarize coverage,
+  findings, and errors across scans, identifying the scanner, source
+  directory, and target ISA for each.
+
 Use `knowledge_base_search` for Arm-specific dependency guidance.
 
 ## Optional HTML view

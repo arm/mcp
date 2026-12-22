@@ -45,10 +45,9 @@ to retain logs after the container exits.
 
 ## Load the CLI skills
 
-The only MCP tool is `knowledge_base_search`. Load the server resources or prompts
-`arm-container-inspect`, `arm-migrate-ease-scan`, and `arm-assembly-analyze` before
-using the corresponding CLI workflow. See [client compatibility and local skill
-installation](../docs/skills.md). Shell access is required to execute commands.
+Use `knowledge_base_search` for Arm documentation. Load each skill as needed
+from its MCP resource or prompt and run its commands through the client shell.
+See [available skills, client compatibility and local installation](../docs/skills.md).
 
 ## Install the Arm Enablement Skill for Codex
 
