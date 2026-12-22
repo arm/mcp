@@ -110,12 +110,10 @@ def test_mcp_stdio_transport_responds(platform):
     image = os.getenv("MCP_IMAGE", constants.MCP_DOCKER_IMAGE)
     print("\n***Docker Image: ", image)
 
-    repo_root = Path(__file__).resolve().parents[1]
-    print("\n***Repo Root: ", repo_root)
+    repo_root = Path(__file__).resolve().parents[2]
 
     with (
         DockerContainer(image)
-        .with_volume_mapping(str(repo_root), "/workspace")
         .with_kwargs(stdin_open=True, tty=False, network_mode="none")
     ) as container:
         wait_for_logs(container, "Starting MCP server", timeout=60)
@@ -194,7 +192,7 @@ def test_mcp_stdio_transport_responds(platform):
                 "params": {"uri": f"skill://{name}/SKILL.md"},
             }))
             document = _read_response(request_id)["result"]["contents"][0]["text"]
-            bundled_file = repo_root.parent / "arm_mcp_definitions/skills" / name / "SKILL.md"
+            bundled_file = repo_root / "arm_mcp_definitions/skills" / name / "SKILL.md"
             assert document == bundled_file.read_text()
             raw_socket.sendall(_encode_mcp_message({
                 "jsonrpc": "2.0", "id": request_id + 1, "method": "prompts/get",

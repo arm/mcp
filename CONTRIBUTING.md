@@ -33,7 +33,8 @@ minimum supported Python version.
 
 ### Pre-requisites
 
-- Build the mcp server docker image
+- Use a full MCP image build for the complete suite. For a quick development
+  build, run the [stdio smoke test](#testing-a-local-mcp-image).
 - Install the locked test dependencies with `uv sync --locked --only-group test`
   within the `mcp-local` directory.
 
@@ -111,8 +112,9 @@ docker buildx build \
 
 The local build defaults to the Docker host's native architecture. GitHub
 Release builds perform the same GHCR login and explicitly build both release
-architectures from promoted inputs. PR integration builds acquire a temporary
-input bundle for the branch before running the final build offline.
+architectures from promoted inputs. PR integration builds reuse the promoted
+input bundle when its fingerprint matches the checkout for that architecture.
+Otherwise they stage a temporary bundle before running the final build offline.
 
 ### Building with Changed Python Dependencies
 
@@ -134,8 +136,7 @@ docker buildx build --builder default --network none \
 
 The default Docker builder can consume the locally loaded input image. The
 acquisition script requires Linux; macOS developers can use the PR integration
-runners or a Linux development host. PR integration tests build this temporary
-bundle for each architecture without publishing it. After the source changes
+runners or a Linux development host. After the source changes
 merge to `main`, follow [Publishing and Pinning the Updated Bundle](#publishing-and-pinning-the-updated-bundle)
 before starting a release.
 
@@ -152,7 +153,7 @@ docker buildx build --pull \
   .
 ```
 
-This copies `server.py`, `utils/`, and `arm_kb_search/` over the released image
+This copies `server.py`, `utils/`, `arm_kb_search/`, and `arm_mcp_definitions/` over the released image
 and reuses its Python environment and knowledge base. Omit
 `--pull` during repeated edits to reuse the cached base, or select a particular
 release with `--build-arg BASE_IMAGE=armlimited/arm-mcp:VERSION`.
@@ -166,19 +167,15 @@ Python dependency, or knowledge-base artifact changes.
 
 ### Testing a Local MCP Image
 
-The Dockerfile installs the application but does not run the application test
-suite during image assembly. After building `arm-mcp:local`, run a lightweight
-container smoke test explicitly:
+For either build, check imports and run the stdio test from the repository
+root. The test starts the server without a project mount, checks tool and
+skill discovery, reads the skill resources and prompts, and runs a search.
 
 ```bash
-docker run --rm \
-  --entrypoint sh \
-  arm-mcp:local \
-  -c 'set -eu
-      python -c "import arm_kb_search; from arm_mcp_definitions import register_capabilities"
-      for command in skopeo llvm-mca git migrate-ease-cpp; do
-        ! command -v "$command" || exit 1
-      done'
+docker run --rm --network none --entrypoint python arm-mcp:local \
+  -c 'import arm_kb_search; from arm_mcp_definitions import register_capabilities'
+MCP_IMAGE=arm-mcp:local uv run --directory mcp-local --locked --only-group test \
+  pytest -s tests/test_mcp.py::test_mcp_stdio_transport_responds
 ```
 
 The packaged embedding model can be checked separately without network
@@ -192,9 +189,10 @@ docker run --rm \
   -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('/app/embedding-model', local_files_only=True, trust_remote_code=False)"
 ```
 
-For the full MCP protocol and tool integration suite, tag the local image as
-`arm-mcp:latest` or set `MCP_IMAGE=arm-mcp:local`, then follow the repository's
-integration-test setup.
+For a full build, tag the local image as `arm-mcp:latest` or set
+`MCP_IMAGE=arm-mcp:local` and follow the [integration-test setup](#integration-testing).
+The full suite checks that CLI binaries are absent. Quick builds inherit
+any binaries installed in the base release.
 
 ### Runtime Egress Release Gate
 

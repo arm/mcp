@@ -104,7 +104,6 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--digest", required=True, help="Digest emitted by the image build")
     parser.add_argument("--platform", required=True, choices=("linux/amd64", "linux/arm64"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
-    parser.add_argument("--workspace", type=Path, required=True)
     parser.add_argument("--strace", type=Path, default=Path("/usr/bin/strace"))
     parser.add_argument("--strace-package-version", required=True)
     return parser.parse_args()
@@ -145,8 +144,6 @@ def _trace_command(
         "LD_LIBRARY_PATH=/validation/lib",
         "-v",
         f"{tracer_dir.resolve()}:/validation:ro",
-        "-v",
-        f"{args.workspace.resolve()}:/workspace:ro",
         "--entrypoint",
         "/validation/strace",
         args.image,
@@ -357,7 +354,6 @@ def main() -> int:
     tracer_dir = args.evidence_dir.parent / f"{args.evidence_dir.name}-tracer"
     _prepare_tracer(args.strace, tracer_dir)
 
-    requests = list(MCP_REQUESTS)
     flows = [
         "initialize", "knowledge_base_search", "tools/list",
         "resources/list", "resources/read", "prompts/get",
@@ -367,7 +363,7 @@ def main() -> int:
         args, tracer_dir, ["python", "-u", "server.py"]
     )
     try:
-        runtime = _run_mcp(runtime_command, requests)
+        runtime = _run_mcp(runtime_command, MCP_REQUESTS)
     except Exception as exc:
         runtime = subprocess.CompletedProcess(
             runtime_command, 124, "", f"validator error: {exc}\n"

@@ -17,7 +17,8 @@ also checks that Python can load the native libmagic library. On macOS this
 is the Homebrew `libmagic` formula. On Debian or Ubuntu it is the system
 libmagic runtime. Ask before installing missing system prerequisites.
 
-Use Bash for the examples. Stop setup on an error and report the failed step.
+Use Bash for the examples. Fetch the latest upstream revision for each
+assessment and record its commit. Stop setup on an error and report the failed step.
 
 ```bash
 set -e
@@ -83,8 +84,20 @@ failed=0
 wait "$api_pid" || { echo "api/js failed" >&2; failed=1; }
 wait "$web_pid" || { echo "web/js failed" >&2; failed=1; }
 for report in "${reports[@]}"; do
-  jq -es 'length == 1 and (.[0] | type == "object")' "$report" >/dev/null ||
-    { echo "Missing or invalid report: $report" >&2; failed=1; }
+  if ! jq -es 'length == 1 and (.[0] |
+      type == "object" and (.issues | type == "array") and
+      (.errors | type == "array") and (.source_files | type == "array")
+    )' "$report" >/dev/null; then
+    echo "Missing or invalid report: $report" >&2
+    failed=1
+  elif jq -e '.errors | length > 0' "$report" >/dev/null; then
+    echo "Incomplete scan: $report" >&2
+    jq -r '.errors[]' "$report" >&2
+    failed=1
+  elif jq -e '.source_files | length == 0' "$report" >/dev/null; then
+    echo "Unassessed scope (no files scanned): $report" >&2
+    failed=1
+  fi
 done
 if (( failed )); then
   echo "Assessment incomplete. Review individual reports in $report_dir" >&2
@@ -94,7 +107,9 @@ jq -s '.' "${reports[@]}" > "$report_dir/consolidated_report.json"
 ```
 
 Retain each report and record its scanner, source directory, target ISA,
-findings, and scanner errors. Mark failed or missing scopes as incomplete.
+findings, and scanner errors. Mark scopes with failed commands, invalid or
+missing reports, or scanner errors as incomplete. Include findings from
+partial reports. If a scan covered no files, mark that scope as unassessed.
 Use `knowledge_base_search` for Arm-specific dependency guidance.
 
 ## Optional HTML view

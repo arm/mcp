@@ -20,8 +20,6 @@ For JSON-based configurations:
     "--rm",
     "-i",
     "--pull=always",
-    "-v",
-    "/path/to/your/workspace:/workspace",
     "armlimited/arm-mcp:latest"
   ]
 }
@@ -37,14 +35,13 @@ args = [
   "--rm",
   "-i",
   "--pull=always",
-  "-v",
-  "/path/to/your/workspace:/workspace",
   "armlimited/arm-mcp:latest",
 ]
 ```
 
-The `/workspace` mount is optional and stores MCP invocation/error logs. CLI scans
-run through the client shell using the client's source and report paths.
+The MCP server runs without Docker volume mounts. CLI scans run through the
+client shell using the client's source and report paths. See [logging](../README.md#logging)
+to retain logs after the container exits.
 
 ## Load the CLI skills
 
@@ -67,6 +64,3 @@ Start or restart Codex in the project you want to assess. Use `/skills` to confi
 ```text
 $arm-enablement Assess this repository for Arm readiness and generate the Markdown and PDF report.
 ```
-
-When using Docker for CLI scans, mount the project opened in the agent at
-`/workspace` in that CLI invocation. The MCP server mount is only for logs.

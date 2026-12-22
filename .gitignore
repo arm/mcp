@@ -48,7 +48,5 @@ embedding-generation/*.txt
 embedding-generation/metadata.json
 embedding-generation/usearch_index.bin
 
-# Local assessment artifacts and registry credentials
-/outputs/
-/mcp-local/.learn-repo-resume/
+# Local registry credentials
 /mcp-local/.mcpregistry_*_token

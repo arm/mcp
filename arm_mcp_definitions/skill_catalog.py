@@ -24,7 +24,6 @@ SKILLS_ROOT = Path(__file__).resolve().parent / "skills"
 
 
 def register_skills(mcp: FastMCP) -> None:
-    # Only publish shipped skills, never instructions from the mounted workspace.
     mcp.add_provider(SkillsDirectoryProvider(roots=SKILLS_ROOT))
     for path in sorted(SKILLS_ROOT.glob("*/SKILL.md")):
         content = path.read_text(encoding="utf-8")

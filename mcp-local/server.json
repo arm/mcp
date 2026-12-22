@@ -29,21 +29,6 @@
         {
           "type": "positional",
           "value": "-i"
-        },
-        {
-          "type": "named",
-          "name": "-v",
-          "description": "Mount a local directory into the container for the MCP server to access",
-          "isRequired": true,
-          "value": "{workspace_path}:/workspace",
-          "variables": {
-            "workspace_path": {
-              "description": "Local directory to make accessible to the MCP server (e.g., your project root)",
-              "format": "filepath",
-              "isRequired": true,
-              "placeholder": "/path/to/your/project"
-            }
-          }
         }
       ]
     }

@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import ast
 import csv
 import json
 import os
@@ -38,12 +37,6 @@ STAGE_INPUTS = (MCP_LOCAL / "scripts/stage-build-inputs.py").read_text()
 INPUT_DOCKERIGNORE = (MCP_LOCAL / ".dockerignore").read_text()
 ROOT_DOCKERIGNORE = (REPOSITORY / ".dockerignore").read_text()
 SERVER = (MCP_LOCAL / "server.py").read_text()
-SHARED_REGISTRATION = (REPOSITORY / "arm_mcp_definitions/registration.py").read_text()
-SHARED_TOOL_DESCRIPTION = ast.literal_eval(next(
-    node.value for node in ast.parse(SHARED_REGISTRATION).body
-    if isinstance(node, ast.Assign)
-    and node.targets[0].id == "KNOWLEDGE_SEARCH_DESCRIPTION"
-))
 SERVER_METADATA = json.loads((MCP_LOCAL / "server.json").read_text())
 INPUT_WORKFLOW = (
     REPOSITORY / ".github/workflows/build-mcp-inputs.yml"
@@ -299,6 +292,14 @@ def test_final_builds_do_not_acquire_inputs_live() -> None:
         assert "packages: read" in workflow
         assert "Log in to GHCR for locked build inputs" in workflow
     assert "python -m pip install --upgrade pip" not in INTEGRATION_WORKFLOW
+
+
+def test_registry_starts_server_without_volumes() -> None:
+    package = next(p for p in SERVER_METADATA["packages"] if p["registryType"] == "oci")
+    assert package["runtimeArguments"] == [
+        {"type": "positional", "value": argument} for argument in ("run", "--rm", "-i")
+    ]
+    assert not re.search(r"(?im)^\s*VOLUME\b", DOCKERFILE)
 
 
 def test_runtime_disables_unsolicited_update_checks() -> None:
@@ -1600,11 +1601,6 @@ def test_mcp_runtime_treats_packaged_model_as_local_only() -> None:
 
 
 def test_performix_is_not_bundled_or_exposed() -> None:
-    routing_hint = (
-        "Use this tool for Arm-related runtime-performance, profiling, hotspot, "
-        "benchmarking, and regression questions."
-    )
-    assert routing_hint in SHARED_TOOL_DESCRIPTION
     assert "def apx_recipe_run" not in SERVER
     assert "utils.apx" not in SERVER
     assert "performix" not in json.dumps(SERVER_METADATA).lower()

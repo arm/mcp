@@ -82,7 +82,6 @@ LABEL io.modelcontextprotocol.server.name="io.github.arm/arm-mcp"
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    WORKSPACE_DIR=/workspace \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     FASTMCP_CHECK_FOR_UPDATES=off \
@@ -100,5 +99,4 @@ COPY --from=builder /app /app
 
 WORKDIR /app
 
-VOLUME ["/workspace"]
 ENTRYPOINT ["python", "-u", "server.py"]

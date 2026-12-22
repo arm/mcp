@@ -81,8 +81,9 @@ self-contained; they do not depend on the repository being available later.
 
 Remove `check_image`, `skopeo`, `migrate_ease_scan`, and `mca` from explicit MCP
 tool allowlists and reload the server. Keep `knowledge_base_search`. Existing
-stdio Docker configurations still work. Their `/workspace` mount is optional
-and used for logs; CLI workflows use the client's source and report paths.
+stdio Docker configurations still work. Remove the `-v` argument and its
+`/workspace` mapping unless you want to [persist logs](../README.md#logging).
+CLI workflows use the client's source and report paths.
 
 Skopeo, LLVM MCA, migrate-ease, Git, and their support packages are not bundled
 in the server image. The skills run through the client's shell and contain the

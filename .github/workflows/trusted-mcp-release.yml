@@ -315,7 +315,6 @@ jobs:
             --image "${IMAGE_REFERENCE}" \
             --digest "${BUILD_DIGEST}" \
             --platform "${PLATFORM}" \
-            --workspace mcp-local \
             --strace-package-version "${STRACE_PACKAGE_VERSION}" \
             --evidence-dir "${EVIDENCE_DIR}"
 

@@ -49,7 +49,7 @@ def test_build_triggers_match_fingerprint_inputs(kind, workflow_name):
     expected = set(fingerprints.INPUTS[kind]) | {
         ".github/scripts/build-input-fingerprint.py"
     }
-    # Promotions update this lock too; OS/migrate-ease changes need a manual build.
+    # Promotions update this lock too; OS package changes need a manual build.
     expected.discard("mcp-local/build-inputs.lock.json")
     assert set(workflow["on"]["push"]["paths"]) == expected
 

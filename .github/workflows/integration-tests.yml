@@ -114,27 +114,39 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # Acquire the branch's dependency graph separately from the offline final
-      # build. Release builds still consume only reviewed, digest-pinned bundles.
-      - name: Acquire branch build inputs
+      - name: Reuse matching build inputs or stage a branch bundle
+        id: inputs
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
-          uv run --directory mcp-local --locked --only-group acquisition \
-            python scripts/stage-build-inputs.py --arch ${{ matrix.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
+          image="$(jq -er '.container_images.mcp_build_inputs.reference' mcp-local/build-inputs.lock.json)"
+          # A stale pin is expected on dependency PRs. Keep the release check strict.
+          if python3 .github/scripts/build-input-fingerprint.py mcp-inputs \
+              --image "$image" --platform "$PLATFORM" > /dev/null; then
+            echo "Using promoted bundle $image"
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
-      - name: Build branch input bundle
-        run: |
+          echo "No matching promoted bundle for $PLATFORM. Building branch inputs."
+          image=arm-mcp-inputs:test
+          uv run --directory mcp-local --locked --only-group acquisition \
+            python scripts/stage-build-inputs.py --arch "${PLATFORM#linux/}"
           docker buildx build \
-            --platform ${{ matrix.platform }} --network none \
-            -f mcp-local/Dockerfile.inputs -t arm-mcp-inputs:test \
+            --platform "$PLATFORM" --network none \
+            -f mcp-local/Dockerfile.inputs -t "$image" \
             --load mcp-local
+          echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - name: Build MCP Docker image
+        env:
+          INPUT_IMAGE: ${{ steps.inputs.outputs.image }}
         run: |
           docker buildx build \
             --platform ${{ matrix.platform }} \
             --network none \
             -f mcp-local/Dockerfile \
-            --build-arg MCP_BUILD_INPUTS_IMAGE=arm-mcp-inputs:test \
+            --build-arg MCP_BUILD_INPUTS_IMAGE="$INPUT_IMAGE" \
             -t arm-mcp:latest \
             --output type=docker \
             .

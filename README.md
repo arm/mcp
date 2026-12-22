@@ -78,7 +78,6 @@ Add to `.mcp.json` in your project:
         "--rm",
         "-i",
         "--pull=always",
-        "-v", "/path/to/your/workspace:/workspace",
         "armlimited/arm-mcp"
       ]
     }
@@ -101,7 +100,6 @@ Add to `.vscode/mcp.json` in your project, or globally at `~/Library/Application
         "--rm",
         "-i",
         "--pull=always",
-        "-v", "/path/to/your/workspace:/workspace",
         "armlimited/arm-mcp"
       ]
     }
@@ -127,7 +125,6 @@ Add to `~/.kiro/settings/mcp.json`:
         "--rm",
         "-i",
         "--pull=always",
-        "-v", "/path/to/your/workspace:/workspace",
         "armlimited/arm-mcp"
       ],
       "timeout": 60000
@@ -137,8 +134,6 @@ Add to `~/.kiro/settings/mcp.json`:
 ```
 
 #### Gemini CLI
-
-A project-local configuration file can keep invocation logs with the project.
 
 Add to `.gemini/settings.json` in your project root:
 
@@ -152,7 +147,6 @@ Add to `.gemini/settings.json` in your project root:
         "--rm",
         "-i",
         "--pull=always",
-        "-v", "/path/to/your/workspace:/workspace",
         "armlimited/arm-mcp"
       ]
     }
@@ -170,14 +164,12 @@ args = [
   "--rm",
   "-i",
   "--pull=always",
-  "-v", "/path/to/your/workspace:/workspace",
   "armlimited/arm-mcp"
 ]
 ```
 
-**Note**: The `/workspace` mount is optional and used for invocation/error logs.
-Knowledge-base search and skill delivery do not read project source. CLI scans
-run directly in the client's user environment as shown in each skill.
+The server runs without Docker volume mounts. CLI skills use the client's
+shell to work directly with the local checkout.
 
 ### 3. Restart Your MCP Client
 
@@ -240,9 +232,10 @@ and, when configured, per-result tracking instructions and Arm disclaimers.
 
 ## Logging
 
-Depending on usage, the server may write two log files under `/workspace`. With the
-configuration examples above, these files appear in the project directory on
-your computer:
+The server writes logs inside the container under `/workspace`. Docker removes
+them when the server exits with the default `--rm` configuration. To retain logs,
+optionally add `"-v", "/absolute/path/to/logs:/workspace"` before the image name
+in the Docker arguments. Use a dedicated log directory.
 
 - `mcp-traffic.jsonl` records when tools are used, the inputs provided, and the
   reason for each tool call. It also records results from knowledge base
@@ -273,7 +266,6 @@ docker run --rm -it --entrypoint /bin/bash armlimited/arm-mcp
 
 - **Timeout errors during migration scans**: Increase the client shell command timeout; scans no longer run as MCP tool calls.
 - **Removed tool errors**: Reload the server tool list and use the corresponding skill resource or prompt.
-- **Empty workspace**: Ensure your volume mount path is correct and the directory exists
 - **Architecture mismatches**: Confirm that the local image matches the Docker host's native architecture; use the release workflow for explicit cross-platform builds.
 
 Suspected vulnerabilities must not be reported in public issues. See the [Arm MCP security policy](https://github.com/arm/mcp/security/policy) and report them via [Arm PSIRT](https://developer.arm.com/support/arm-security-updates/report-security-vulnerabilities).
