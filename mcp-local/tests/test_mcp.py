@@ -179,6 +179,7 @@ def test_mcp_stdio_transport_responds(platform):
             "arm-container-inspect",
             "arm-migrate-ease-scan",
             "arm-assembly-analyze",
+            "arm-go-optimize",
         }
         assert skill_uris == {f"skill://{name}/SKILL.md" for name in names}
         raw_socket.sendall(_encode_mcp_message(
@@ -199,6 +200,21 @@ def test_mcp_stdio_transport_responds(platform):
                 "params": {"name": name},
             }))
             assert _read_response(request_id + 1)["result"]["messages"][0]["content"]["text"] == document
+
+        # Supporting documents use a resource template and need not appear in resources/list.
+        go_skill = repo_root.parent / "arm_mcp_definitions/skills/arm-go-optimize"
+        main = (go_skill / "SKILL.md").read_text(encoding="utf-8")
+        for request_id, filename in enumerate(("rules.md", "simd.md"), start=40):
+            relative = f"references/{filename}"
+            uri = f"skill://arm-go-optimize/{relative}"
+            assert uri in main
+            raw_socket.sendall(_encode_mcp_message({
+                "jsonrpc": "2.0", "id": request_id, "method": "resources/read",
+                "params": {"uri": uri},
+            }))
+            resource = _read_response(request_id)["result"]["contents"][0]
+            assert resource["uri"] == uri
+            assert resource["text"] == (go_skill / relative).read_text(encoding="utf-8")
 
         #Check NGINX Query Test
         raw_socket.sendall(_encode_mcp_message(constants.CHECK_NGINX_REQUEST))

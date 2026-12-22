@@ -23,9 +23,11 @@ from .skill_catalog import register_skills
 
 SERVER_INSTRUCTIONS = (
     'Use knowledge_base_search for Arm documentation and compatibility guidance. For CLI '
-    'workflows, read skill://arm-container-inspect/SKILL.md, '
-    'skill://arm-migrate-ease-scan/SKILL.md, or skill://arm-assembly-analyze/SKILL.md using '
-    'resources/read, or select the same-named MCP prompt. Run the commands through the '
+    'workflows, load one or more skills that match the task. The available resources are '
+    'skill://arm-container-inspect/SKILL.md, skill://arm-migrate-ease-scan/SKILL.md, '
+    'skill://arm-assembly-analyze/SKILL.md, and skill://arm-go-optimize/SKILL.md. '
+    'For each skill, use resources/read with its URI or select the corresponding MCP '
+    'prompt. Run the commands through the '
     "client's shell in the target workspace. The server exposes no image inspection, "
     'migration scanning, or assembly analysis tools.'
 )

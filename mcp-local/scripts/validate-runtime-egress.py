@@ -323,7 +323,7 @@ def validate_mcp_responses(stdout: str) -> list[str]:
     resources = responses.get(4, {}).get("result", {}).get("resources", [])
     expected = {
         f"skill://{name}/SKILL.md"
-        for name in ("arm-migrate-ease-scan", "arm-container-inspect", "arm-assembly-analyze")
+        for name in ("arm-migrate-ease-scan", "arm-container-inspect", "arm-assembly-analyze", "arm-go-optimize")
     }
     if not expected <= {resource["uri"] for resource in resources}:
         failures.append("bundled skill resources are missing")

@@ -17,21 +17,20 @@ The server exposes one MCP tool, **`knowledge_base_search`**, for [keyword and s
 across Arm documentation, learning resources, intrinsics, and software compatibility,
 with technical-name aliases.
 
-Three bundled Agent Skills guide the assistant in running commands through its
-own shell:
+Four bundled Agent Skills guide the assistant through local workflows.
 
 | Skill | CLI workflow | Replaces MCP tools |
 | --- | --- | --- |
 | `arm-container-inspect` | Skopeo or Docker Buildx image/platform inspection | `check_image`, `skopeo` |
 | `arm-migrate-ease-scan` | migrate-ease scans for C/C++, Python, Go, Rust, Java, JavaScript, Dockerfile | `migrate_ease_scan` |
 | `arm-assembly-analyze` | LLVM MCA assembly throughput/resource analysis | `mca` |
+| `arm-go-optimize` | Go build and compiler analysis, upgrade regressions and SIMD opportunities on Arm64 | — |
 
 Skills are served as standard MCP resources (`skill://<name>/SKILL.md`) with
 file manifests and as same-named MCP prompts. See
 [skill delivery and client compatibility](docs/skills.md) for loading them or
-installing them locally. CLI binaries are intentionally not bundled in the
-server image; each skill checks or installs prerequisites in the user's
-environment before operating on the user's checkout.
+installing them locally. Commands run in the client environment. The Go skill uses local Go tools for
+compiler evidence and Arm knowledge search for architecture-specific decisions.
 
 ## Pre-Built Image
 
