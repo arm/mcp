@@ -26,6 +26,14 @@ dependencies = [
 ]
 
 [dependency-groups]
+# Production parser imports only; use the same resolution as the full generator.
+parser = [
+    "beautifulsoup4",
+    "markdown-it-py",
+    "pypdf",
+    "requests",
+    "pyyaml",
+]
 dev = [
     "pytest",
     "ruff",

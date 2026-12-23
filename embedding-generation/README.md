@@ -162,6 +162,34 @@ Regenerate chunks and vector artifacts to publish changes to this parsing code.
 Publish rebuilt artifacts and update the runtime pin; refresh stale build-input
 pins first.
 
+### Parser-only PR check
+
+`learning-path-parser.yml` runs on every PR independently and uses the production
+`Repository.documents()` parser without generating chunks, embeddings or vector stores.
+It checks published Learning Paths, Install Guides and repository-backed CSV
+sources/transcripts from the Learning Paths `production` branch. Courses, Insights
+and external CSV sources are excluded.
+
+To reproduce locally from the repository root:
+
+```sh
+git clone --depth 1 --filter=blob:none --no-checkout --branch production \
+  https://github.com/ArmDeveloperEcosystem/arm-learning-paths.git learn-content
+git -C learn-content sparse-checkout set --no-cone \
+  '/content/**/*.md' '/layouts/shortcodes/comparison-results-table.html'
+git -C learn-content checkout
+content_revision=$(git -C learn-content rev-parse HEAD)
+cd embedding-generation
+uv run --locked --only-group parser python acquisition/check_learning_paths.py \
+  --content-root ../learn-content --content-revision "$content_revision" \
+  --report parser-report.json
+```
+
+Parsing failures fail the job and identify the affected content. Logs and the
+`learning-path-parser` artifact (retained for 14 days) record the content SHA,
+coverage, failures and timings. Use Actions job start/end times for total runtime.
+Overall PR timing and runner-contention acceptance remains pending.
+
 ### Filter tags during ingestion
 
 Add verified tags using these optional CSV columns. `Site Name` and `Keywords`
