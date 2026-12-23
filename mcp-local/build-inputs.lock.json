@@ -36,22 +36,22 @@
       "workflow_run": "47860370382"
     },
     "mcp_build_inputs": {
-      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:ba13bb7048ae76bad399a9cbdfebc3cab1a33b2cca2aeb7acf3c2a3188fc0209",
+      "reference": "ghcr.io/arm/mcp-build-inputs@sha256:9b3e8e61503188c437d7beb5405432765eebf61287b58b66b7fcb44f5ece6a12",
       "architectures": [
         "amd64",
         "arm64"
       ],
       "manifests": {
-        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:e00eaba801fa145a0a62ac75910766ec635476785ba529cc7448771c221ac697",
-        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:67d176f45c301ef812cc41913327b96a0134eabc65658d19a62d8ff90cc58f5b"
+        "amd64": "ghcr.io/arm/mcp-build-inputs@sha256:e9dd66c84b74b1cd528e5d46ad3ac86b273e42e55d7ca4b8e61624de9195ed2f",
+        "arm64": "ghcr.io/arm/mcp-build-inputs@sha256:1009abe7cf1343eb0de6ee3b3f390f3bc15793cf3b898cf83fa5bcc4693a26ab"
       },
       "contents": [
         "/mcp-build-inputs/wheels/",
         "/mcp-build-inputs/debs/",
         "/mcp-build-inputs/metadata/"
       ],
-      "source_revision": "a323d658e0ed9082050a9a9ca02635f310b3e54b",
-      "workflow_run": "47849602185",
+      "source_revision": "695e95f86fb8332c47996693613f858fb355f18b",
+      "workflow_run": "51370403831",
       "verification": "private multi-architecture GHCR OCI image-index digest"
     }
   },
