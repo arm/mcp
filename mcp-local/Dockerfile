@@ -15,7 +15,7 @@
 # syntax=docker/dockerfile:1.7
 
 # Keep these defaults synchronized with mcp-local/build-inputs.lock.json.
-ARG EMBEDDINGS_IMAGE=ghcr.io/arm/mcp-embedding-vectorstore@sha256:663ad26ed4a3c1e304cfaea8856a19c652858baa1a7b87d54341c1e1213cd03d
+ARG EMBEDDINGS_IMAGE=ghcr.io/arm/mcp-embedding-vectorstore@sha256:79de1c06e41de61d7b27ee290f9a97a6240dceced444ea9c8284ae4fa8f2ae73
 ARG MCP_BUILD_INPUTS_IMAGE=ghcr.io/arm/mcp-build-inputs@sha256:9b3e8e61503188c437d7beb5405432765eebf61287b58b66b7fcb44f5ece6a12
 ARG UBUNTU_IMAGE=ubuntu:24.04@sha256:24737cef17f4e22b1977df7d9a05e77c4e28b7da5b8911f8d8ccda136bf3573c
 
