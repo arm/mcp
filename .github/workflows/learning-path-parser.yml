@@ -1,0 +1,58 @@
+name: Learning Path Parser
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  learning-path-parser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Independent of all existing jobs; do not add needs or path filters.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: '0.13.4'
+          enable-cache: true
+          cache-dependency-glob: embedding-generation/uv.lock
+
+      - name: Acquire Learning Path source snapshot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ArmDeveloperEcosystem/arm-learning-paths
+          ref: production
+          path: learn-content
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /content/**/*.md
+            /layouts/shortcodes/comparison-results-table.html
+
+      - name: Parse published Learning Path content
+        working-directory: embedding-generation
+        run: |
+          content_revision=$(git -C ../learn-content rev-parse HEAD)
+          uv run --locked --only-group parser python -u acquisition/check_learning_paths.py \
+            --content-root ../learn-content --content-revision "$content_revision" \
+            --report "$RUNNER_TEMP/learning-path-parser/report.json"
+
+      - name: Retain parser report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: learning-path-parser
+          path: ${{ runner.temp }}/learning-path-parser/report.json
+          retention-days: 14
+          if-no-files-found: warn

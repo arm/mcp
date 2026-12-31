@@ -158,15 +158,21 @@ def acquire_repository(kind, session):
         ) from None
     print(f"[LEARN SOURCE] {repository}@{revision}: {len(files)} source files")
     snapshot = Repository(repository, revision, files)
+    validate_published_families(snapshot, kind)
+    return snapshot
+
+
+def validate_published_families(snapshot, kind):
+    """Reject incomplete snapshots in both archive and checkout acquisition."""
     families = (
         ("learning-paths", "install-guides") if kind == "learning_paths" else (kind,)
     )
     for family in families:
         if not any(path.startswith(f"content/{family}/") for path in snapshot.pages):
             raise ValueError(
-                f"Learn snapshot has no published {family} pages: {repository}@{revision}"
+                f"Learn snapshot has no published {family} pages: "
+                f"{snapshot.repository}@{snapshot.revision}"
             )
-    return snapshot
 
 
 @dataclass
@@ -229,9 +235,12 @@ class Repository:
             # draft flag) can be mistaken for instructional Markdown.
             source = re.sub(r"\A(?:[ \t]*\r?\n)+", "", source.lstrip("\ufeff"))
             frontmatter, body = split_frontmatter(source)
-            metadata = (
-                yaml.load(frontmatter, Loader=yaml.BaseLoader) if frontmatter else {}
-            )
+            try:
+                metadata = (
+                    yaml.load(frontmatter, Loader=yaml.BaseLoader) if frontmatter else {}
+                )
+            except yaml.YAMLError as error:
+                raise ValueError(f"{path}: invalid frontmatter: {error}") from error
             if not isinstance(metadata, dict):
                 raise ValueError(f"{path}: expected frontmatter mapping")
             parsed[path] = (metadata, body)
@@ -242,7 +251,11 @@ class Repository:
                 if ancestor and isinstance(ancestor[0].get("cascade"), dict):
                     inherited.update(ancestor[0]["cascade"])
             metadata = inherited | metadata
-            if not is_published(metadata, now):
+            try:
+                published = is_published(metadata, now)
+            except (ValueError, TypeError, AttributeError) as error:
+                raise ValueError(f"{path}: invalid publication metadata: {error}") from error
+            if not published:
                 continue
             relative = path.removeprefix("content/")
             filename = PurePosixPath(relative).name
