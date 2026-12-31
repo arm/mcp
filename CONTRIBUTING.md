@@ -309,6 +309,12 @@ below, and build both architectures before accepting the upgrade.
 
 #### Updating Ubuntu Packages
 
+For targeted runtime fixes, pin exact `package=version` entries and a
+`noble-security` snapshot under `os_packages.runtime_security`. These packages
+are resolved separately so the Python dependencies can stay on their existing
+snapshot. Revisit the pins when updating the Ubuntu base image to avoid
+downgrading packages already fixed in the base.
+
 Change the snapshot timestamp and/or requested package roles in
 `mcp-local/build-inputs.lock.json`. On Linux with Docker configured for both
 target architectures, regenerate the exact `.deb` closures and hashes with:

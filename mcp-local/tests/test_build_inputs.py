@@ -231,6 +231,20 @@ def test_os_package_roles_are_minimal() -> None:
     assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", LOCK["os_packages"]["snapshot"])
 
 
+def test_runtime_security_updates_are_locked_for_both_architectures() -> None:
+    os_packages = LOCK["os_packages"]
+    security = os_packages["runtime_security"]
+    assert re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", security["snapshot"])
+    # Both binaries from Ubuntu's shadow source need the CVE-2026-150246 fix.
+    pins = dict(pin.split("=", 1) for pin in security["packages"])
+    assert {"login", "passwd"} <= pins.keys()
+    for arch in ("amd64", "arm64"):
+        artifacts = os_packages["bundles"][arch]["runtime"]["artifacts"]
+        for name, version in pins.items():
+            filename = f"{name}_{version.replace(':', '%3a')}_{arch}.deb"
+            assert filename in artifacts
+
+
 def test_os_package_bundles_are_hash_locked() -> None:
     for architecture in ("amd64", "arm64"):
         for role in ("builder", "runtime"):

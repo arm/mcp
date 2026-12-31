@@ -155,6 +155,10 @@ def stage_os_package_role(
     packages = roles[role]
     assert isinstance(packages, list)
     snapshot = str(os_packages["snapshot"])
+    security = os_packages["runtime_security"]
+    assert isinstance(security, dict)
+    security_packages = security["packages"] if role == "runtime" else []
+    assert isinstance(security_packages, list)
 
     container_images = lock["container_images"]
     assert isinstance(container_images, dict)
@@ -186,17 +190,25 @@ def stage_os_package_role(
         script = """
 set -euo pipefail
 mkdir -p /bundle/partial
-cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
+download_packages() {
+    cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
 Types: deb
-URIs: https://snapshot.ubuntu.com/ubuntu/${APT_SNAPSHOT}
-Suites: noble noble-updates noble-backports noble-security
-Components: main restricted universe multiverse
+URIs: https://snapshot.ubuntu.com/ubuntu/$1
+Suites: $2
+Components: $3
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
-apt-get update
-apt-get install --yes --download-only --reinstall --no-install-recommends \
-    -o Dir::Cache::archives=/bundle \
-    ${APT_PACKAGES}
+    apt-get update
+    apt-get install --yes --download-only --reinstall --no-install-recommends \
+        -o Dir::Cache::archives=/bundle \
+        "${@:4}"
+}
+download_packages "$APT_SNAPSHOT" "noble noble-updates noble-backports noble-security" \
+    "main restricted universe multiverse" ${APT_PACKAGES}
+# Resolve targeted fixes separately to preserve the locked Python dependency closure.
+if [[ -n "$SECURITY_PACKAGES" ]]; then
+    download_packages "$SECURITY_SNAPSHOT" noble-security main ${SECURITY_PACKAGES}
+fi
 rm -rf /bundle/lock /bundle/partial
 chmod -R a+rX /bundle
 """
@@ -211,6 +223,10 @@ chmod -R a+rX /bundle
                 f"APT_SNAPSHOT={snapshot}",
                 "--env",
                 f"APT_PACKAGES={' '.join(str(package) for package in packages)}",
+                "--env",
+                f"SECURITY_SNAPSHOT={security['snapshot']}",
+                "--env",
+                f"SECURITY_PACKAGES={' '.join(security_packages)}",
                 "--volume",
                 f"{temporary}:/bundle",
                 "--volume",
