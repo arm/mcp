@@ -210,6 +210,20 @@ Remove the retired `Edition` CSV column; dashboard edition remains internal.
 See the [search API](../arm_kb_search/README.md#filters) for filtering and
 compatibility details.
 
+## Weekly source URL report
+
+Every Sunday, the embedding workflow checks source and transcript links in
+[`vector-db-sources.csv`](vector-db-sources.csv), including Learning Paths.
+Embedding acquisition manages Dashboard URLs separately.
+
+- `watch` means the URL returned HTTP 404 or 410 twice in one run.
+- `review_removal` means the URL is still missing at least seven UTC calendar days later.
+  Review the link before editing the CSV manually. Published Learning Paths can be rediscovered.
+- Blocked requests, unresolved 503s, and timeouts go to `retry` or `investigate`.
+
+See the workflow summary for follow-ups. Download the `source-url-audit` artifact
+for the full report, available for 14 days.
+
 ## Discover developer.arm.com Sources
 
 `discover-developer-arm-com-sources.py` searches developer.arm.com and appends any new relevant pages (currently SME-related guides, programmer's guides, and blog posts) to `vector-db-sources.csv`. Existing rows are never modified, so it is safe to re-run occasionally to pick up new content.
@@ -329,10 +343,10 @@ meaningful query parameters, fragments, and resource paths while ignoring
 
 View aggregate results in the terminal or GitHub Actions Summary. Download
 `retrieval-smoke-*` or `retrieval-benchmark` Actions artifacts for individual
-question results. The recurring job compares against a compatible benchmark
-report from the latest successful run of the same workflow and branch. If that
-report is unavailable or incompatible, it shows current results only. Comparisons
-require unchanged category labels. Older reports without saved category labels
+question results. The recurring job looks for the newest complete benchmark report
+from a successful run of this workflow on the same branch. If the report is
+unavailable or incompatible, it shows current results only. Comparisons require
+unchanged category labels. Older reports without saved category labels
 cannot be used as baselines; the next completed report establishes a new baseline.
 
 New sources need a rebuilt local corpus: building the MCP image alone uses its
