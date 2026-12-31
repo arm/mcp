@@ -65,6 +65,13 @@
   },
   "os_packages": {
     "snapshot": "20261027T000000Z",
+    "runtime_security": {
+      "snapshot": "20261218T000000Z",
+      "packages": [
+        "login=1:4.13+dfsg1-4ubuntu3.4",
+        "passwd=1:4.13+dfsg1-4ubuntu3.4"
+      ]
+    },
     "roles": {
       "builder": [
         "python3",
@@ -108,8 +115,10 @@
             "libpython3.12-stdlib_3.12.3-1ubuntu0.17_amd64.deb": "45d3f530ba1f9d6e879ad46b92046fabab13fe50a82450e4f65557a3bbad1489",
             "libreadline8t64_8.2-4build1_amd64.deb": "563977a16df03b611f5239cc1e9a0426e86479fcc616b5c9e200ea32063119e5",
             "libsqlite3-0_3.45.1-1ubuntu2.8_amd64.deb": "b1190bb72359f5fcc47406aa46065eaf4f1ca208085c51224a52b04bedc0b4bb",
+            "login_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb": "6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0",
             "media-types_10.1.0_all.deb": "31bfb7eec55ab6d34a50ba995150e1498d4cb897714085d8025e330d3b529747",
             "netbase_6.4_all.deb": "8cdbc9c3dca01e660759bf9d840f72e45ac72faf5d19ca1faecacaf6a60c1a87",
+            "passwd_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb": "58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892",
             "python3-minimal_3.12.3-0ubuntu2.1_amd64.deb": "9ba5dd55cdcf6121c147dc5cb87403169b5933e3a56da0de57774f2ce819cf06",
             "python3.12-minimal_3.12.3-1ubuntu0.17_amd64.deb": "d452689b9660845345a4c3e05e4ad82c082d5474e04031b7aa47f1a6d5610a6e",
             "python3.12_3.12.3-1ubuntu0.17_amd64.deb": "6745c9463432e619d7402b117ad4ac86c31dcd3999ba20daa9e395f6f9909d86",
@@ -152,8 +161,10 @@
             "libpython3.12-stdlib_3.12.3-1ubuntu0.17_arm64.deb": "b9462bf2f55bfffaf304a597c7964354e0d49ab20eed028f55f7183f2210581e",
             "libreadline8t64_8.2-4build1_arm64.deb": "7f46b2f3ca588cd2f05d2cfb6844017309760b4201105cdfda4b339f9e6c69da",
             "libsqlite3-0_3.45.1-1ubuntu2.8_arm64.deb": "85925089ef6820a5b6ed80bb490d187465e49687c388333895680fda54e3ee06",
+            "login_1%3a4.13+dfsg1-4ubuntu3.4_arm64.deb": "ca6acc379fab8b8e91d97b60293e8267a6c625d488cbd3f3cfb22aa3f7ccd258",
             "media-types_10.1.0_all.deb": "31bfb7eec55ab6d34a50ba995150e1498d4cb897714085d8025e330d3b529747",
             "netbase_6.4_all.deb": "8cdbc9c3dca01e660759bf9d840f72e45ac72faf5d19ca1faecacaf6a60c1a87",
+            "passwd_1%3a4.13+dfsg1-4ubuntu3.4_arm64.deb": "2f34eeff8390ea6454c6ebcce93553fb6b2a505ae75694abd43f3b29cafc7b47",
             "python3-minimal_3.12.3-0ubuntu2.1_arm64.deb": "883f362e7ea23d3de5483c0b5c31774f75897cc46d34840371b5fe7a0cc3a83c",
             "python3.12-minimal_3.12.3-1ubuntu0.17_arm64.deb": "be39fa8380f1e65fc02701cdbc8652acd924d8576b4ba1bd772141040a22b15f",
             "python3.12_3.12.3-1ubuntu0.17_arm64.deb": "4dcc676815989c3d32ef43f8b98d37ecfd60cff8a47022152120246f21903cf0",
