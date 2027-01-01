@@ -7,21 +7,21 @@ dependencies = [
     "arm-kb-search",
     "fastmcp==3.4.10",
     # Pin runtime pip explicitly instead of inheriting the venv bootstrap version.
-    "pip==26.3",
-    "pyyaml==6.0.3",
-    "torch==2.14.0",
-    "transformers==5.25.0",
+    "pip==26.3.1",
+    "pyyaml==6.0.5",
+    "torch==2.16.0",
+    "transformers==5.27.1",
 ]
 
 [dependency-groups]
 acquisition = [
-    "pip==26.3",
+    "pip==26.3.1",
 ]
 test = [
     "fastmcp==3.4.10",
     "mcp==1.30.0",
     "pytest",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.5",
     "testcontainers",
 ]
 
