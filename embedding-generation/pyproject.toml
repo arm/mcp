@@ -17,8 +17,8 @@ dependencies = [
     "numpy",
     "pyyaml",
     "sentence-transformers>=5.4",
-    "torch==2.14.0",
-    "transformers==5.17.0",
+    "torch==2.16.0",
+    "transformers==5.27.1",
     "usearch",
     # Offline retrieval evaluation in the generator image
     "pydantic>=2,<3",
